@@ -10,51 +10,51 @@
 // ==============================================================================
 
 module sdram_fifo_ctrl #(
-    parameter integer DATA_WIDTH = 16,            // 数据位宽 (16-bit)
-    parameter integer FIFO_DEPTH = 512,           // 内部 FIFO 深度
-    parameter integer ADDR_WIDTH = 9,             // FIFO 水位指示位宽
-    parameter integer BURST_LEN  = 256,           // 单次突发读写长度
-    parameter [23:0]  BASE_ADDR  = 24'h000000,    // SDRAM 读写基地址
-    parameter [23:0]  MAX_ADDR   = 24'h3FFFFF     // SDRAM 环形边界地址 (4M x 16bit)
+    parameter integer        DATA_WIDTH = 16,          // 数据位宽 (16-bit)
+    parameter integer        FIFO_DEPTH = 512,         // 内部 FIFO 深度
+    parameter integer        ADDR_WIDTH = 9,           // FIFO 水位指示位宽
+    parameter integer        BURST_LEN  = 256,         // 单次突发读写长度
+    parameter         [23:0] BASE_ADDR  = 24'h000000,  // SDRAM 读写基地址
+    parameter         [23:0] MAX_ADDR   = 24'h3FFFFF   // SDRAM 环形边界地址 (4M x 16bit)
 ) (
-    input  wire                  rst_n,           // 全局异步复位 (低有效)
+    input wire rst_n,  // 全局异步复位 (低有效)
 
     // =========================================================================
     // 1. 用户写通道 (异步写时钟域 user_wr_clk，例如摄像头像素时钟/ADC采样时钟)
     // =========================================================================
-    input  wire                  user_wr_clk,     // 用户写时钟
-    input  wire                  user_wr_en,      // 用户写使能
-    input  wire [DATA_WIDTH-1:0] user_wr_data,    // 用户写入数据
-    output wire                  user_wr_full,    // 用户写满标志
-    output wire [ADDR_WIDTH-1:0] user_wr_usedw,   // 用户写已用深度
+    input  wire                  user_wr_clk,   // 用户写时钟
+    input  wire                  user_wr_en,    // 用户写使能
+    input  wire [DATA_WIDTH-1:0] user_wr_data,  // 用户写入数据
+    output wire                  user_wr_full,  // 用户写满标志
+    output wire [ADDR_WIDTH-1:0] user_wr_usedw, // 用户写已用深度
 
     // =========================================================================
     // 2. 用户读通道 (异步读时钟域 user_rd_clk，例如 LCD 显示时钟/DAC回放时钟)
     // =========================================================================
-    input  wire                  user_rd_clk,     // 用户读时钟
-    input  wire                  user_rd_en,      // 用户读使能
-    output wire [DATA_WIDTH-1:0] user_rd_data,    // 用户读出数据
-    output wire                  user_rd_empty,   // 用户读空标志
-    output wire [ADDR_WIDTH-1:0] user_rd_usedw,   // 用户读可用数据量
+    input  wire                  user_rd_clk,    // 用户读时钟
+    input  wire                  user_rd_en,     // 用户读使能
+    output wire [DATA_WIDTH-1:0] user_rd_data,   // 用户读出数据
+    output wire                  user_rd_empty,  // 用户读空标志
+    output wire [ADDR_WIDTH-1:0] user_rd_usedw,  // 用户读可用数据量
 
     // =========================================================================
     // 3. SDRAM 控制器接口 (直连 sdram_top 模块)
     // =========================================================================
-    input  wire                  sdram_clk,       // 100MHz SDRAM 控制器工作时钟
-    input  wire                  sdram_init_done, // SDRAM 初始化完成标志
-    input  wire                  sdram_rw_busy,   // SDRAM 控制器忙标志
-    input  wire                  sdram_rw_done,   // SDRAM 单次突发读写完成脉冲
-    input  wire                  sdram_wr_ack,    // SDRAM 写应答 (提前1拍取数)
-    input  wire                  sdram_rd_ack,    // SDRAM 读应答 (数据有效)
-    input  wire [DATA_WIDTH-1:0] sdram_rd_data,   // SDRAM 读回数据
+    input wire                  sdram_clk,        // 100MHz SDRAM 控制器工作时钟
+    input wire                  sdram_init_done,  // SDRAM 初始化完成标志
+    input wire                  sdram_rw_busy,    // SDRAM 控制器忙标志
+    input wire                  sdram_rw_done,    // SDRAM 单次突发读写完成脉冲
+    input wire                  sdram_wr_ack,     // SDRAM 写应答 (提前1拍取数)
+    input wire                  sdram_rd_ack,     // SDRAM 读应答 (数据有效)
+    input wire [DATA_WIDTH-1:0] sdram_rd_data,    // SDRAM 读回数据
 
-    output reg                   sdram_wr_req,    // SDRAM 突发写请求
-    output reg                   sdram_rd_req,    // SDRAM 突发读请求
-    output reg  [23:0]           sdram_wr_addr,   // SDRAM 写起始地址
-    output reg  [23:0]           sdram_rd_addr,   // SDRAM 读起始地址
-    output wire [ 9:0]           sdram_wr_len,    // 突发写长度
-    output wire [ 9:0]           sdram_rd_len,    // 突发读长度
-    output wire [DATA_WIDTH-1:0] sdram_wr_data    // 送往 SDRAM 的写数据
+    output reg                   sdram_wr_req,   // SDRAM 突发写请求
+    output reg                   sdram_rd_req,   // SDRAM 突发读请求
+    output reg  [          23:0] sdram_wr_addr,  // SDRAM 写起始地址
+    output reg  [          23:0] sdram_rd_addr,  // SDRAM 读起始地址
+    output wire [           9:0] sdram_wr_len,   // 突发写长度
+    output wire [           9:0] sdram_rd_len,   // 突发读长度
+    output wire [DATA_WIDTH-1:0] sdram_wr_data   // 送往 SDRAM 的写数据
 );
 
     assign sdram_wr_len = BURST_LEN[9:0];
@@ -63,19 +63,19 @@ module sdram_fifo_ctrl #(
     // =========================================================================
     // 内部 FIFO 信号定义
     // =========================================================================
-    wire                  wr_fifo_burst_ready;
-    wire                  wr_fifo_empty;
-    wire                  rd_fifo_burst_ready;
-    wire                  rd_fifo_full;
+    wire wr_fifo_burst_ready;
+    wire wr_fifo_empty;
+    wire rd_fifo_burst_ready;
+    wire rd_fifo_full;
 
     // =========================================================================
     // 实例化写 FIFO (User -> SDRAM)
     // =========================================================================
     async_fifo_wrapper #(
-        .DATA_WIDTH (DATA_WIDTH),
-        .FIFO_DEPTH (FIFO_DEPTH),
-        .ADDR_WIDTH (ADDR_WIDTH),
-        .BURST_LEN  (BURST_LEN)
+        .DATA_WIDTH(DATA_WIDTH),
+        .FIFO_DEPTH(FIFO_DEPTH),
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .BURST_LEN (BURST_LEN)
     ) u_wr_fifo (
         .rst_n          (rst_n),
         // 用户写端
@@ -102,10 +102,10 @@ module sdram_fifo_ctrl #(
     // 实例化读 FIFO (SDRAM -> User)
     // =========================================================================
     async_fifo_wrapper #(
-        .DATA_WIDTH (DATA_WIDTH),
-        .FIFO_DEPTH (FIFO_DEPTH),
-        .ADDR_WIDTH (ADDR_WIDTH),
-        .BURST_LEN  (BURST_LEN)
+        .DATA_WIDTH(DATA_WIDTH),
+        .FIFO_DEPTH(FIFO_DEPTH),
+        .ADDR_WIDTH(ADDR_WIDTH),
+        .BURST_LEN (BURST_LEN)
     ) u_rd_fifo (
         .rst_n          (rst_n),
         // SDRAM 写端 (接收 sdram_rd_ack 数据填入)
@@ -131,9 +131,9 @@ module sdram_fifo_ctrl #(
     // =========================================================================
     // SDRAM 突发调度状态机 (在 sdram_clk 域)
     // =========================================================================
-    localparam [1:0] S_IDLE       = 2'd0;
+    localparam [1:0] S_IDLE = 2'd0;
     localparam [1:0] S_WAIT_WRITE = 2'd1;
-    localparam [1:0] S_WAIT_READ  = 2'd2;
+    localparam [1:0] S_WAIT_READ = 2'd2;
 
     reg [1:0] state;
 

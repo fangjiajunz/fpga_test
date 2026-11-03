@@ -10,150 +10,94 @@
 // ==============================================================================
 
 module sdram_test_self (
-    input wire clk,   // 必须接 100MHz ref_clk
-    input wire rst_n, // 同步复位
+    input  wire                  clk,             // 必须接 100MHz ref_clk (SDRAM 控制器工作时钟)
+    input  wire                  rst_n,           // 全局复位 (低电平有效)
 
-    // 用户操作触发信号与配置数据
-    input wire        do_write_trig,    // 触发一次写
-    input wire        do_read_trig,     // 触发一次读
-    input wire [23:0] target_addr,      // 目标起始地址
-    input wire [ 9:0] target_len,       // 读写长度 (如 256)
-    input wire [15:0] test_wr_pattern,  // 顶层指定的写起始数据
-    input wire [15:0] test_exp_pattern, // 顶层指定的期望读回比对数据
+    // =========================================================================
+    // 1. 用户写通道 (异步写时钟域 user_wr_clk，例如摄像头像素时钟/ADC采样时钟)
+    // =========================================================================
+    input  wire                  user_wr_clk,     // 用户写时钟
+    input  wire                  user_wr_en,      // 用户写使能
+    input  wire [15:0]           user_wr_data,    // 用户写入数据
+    output wire                  user_wr_full,    // 用户写满标志
+    output wire [ 8:0]           user_wr_usedw,   // 用户写已用深度
 
-    // 直连 sdram_top 接口
-    input wire        init_done,
-    input wire        rw_busy,
-    input wire        rw_done,
-    input wire        wr_ack,
-    input wire        rd_ack,
-    input wire [15:0] rd_data,
+    // =========================================================================
+    // 2. 用户读通道 (异步读时钟域 user_rd_clk，例如 LCD 显示时钟/DAC回放时钟)
+    // =========================================================================
+    input  wire                  user_rd_clk,     // 用户读时钟
+    input  wire                  user_rd_en,      // 用户读使能
+    output wire [15:0]           user_rd_data,    // 用户读出数据
+    output wire                  user_rd_empty,   // 用户读空标志
+    output wire [ 8:0]           user_rd_usedw,   // 用户读可用数据量
 
-    output reg         wr_req,
-    output reg         rd_req,
-    output reg  [23:0] wr_addr,
-    output reg  [23:0] rd_addr,
-    output wire [ 9:0] wr_len,
-    output wire [ 9:0] rd_len,
-    output reg  [15:0] wr_data,
+    // =========================================================================
+    // 3. 直连 sdram_top 接口
+    // =========================================================================
+    input  wire                  sdram_init_done, // SDRAM 初始化完成标志
+    input  wire                  sdram_rw_busy,   // SDRAM 控制器忙标志
+    input  wire                  sdram_rw_done,   // SDRAM 单次突发读写完成脉冲
+    input  wire                  sdram_wr_ack,    // SDRAM 写应答 (提前1拍取数)
+    input  wire                  sdram_rd_ack,    // SDRAM 读应答 (数据有效)
+    input  wire [15:0]           sdram_rd_data,   // SDRAM 读回数据
 
-    // 校验结果与读出数据输出
-    output reg        test_pass,    // 校验完全匹配成功指示
-    output reg        test_err,     // 校验出错指示
-    output reg [15:0] last_rd_data  // 锁存最后一次读回的数据
+    output wire                  sdram_wr_req,    // SDRAM 突发写请求
+    output wire                  sdram_rd_req,    // SDRAM 突发读请求
+    output wire [23:0]           sdram_wr_addr,   // SDRAM 写起始地址
+    output wire [23:0]           sdram_rd_addr,   // SDRAM 读起始地址
+    output wire [ 9:0]           sdram_wr_len,    // 突发写长度
+    output wire [ 9:0]           sdram_rd_len,    // 突发读长度
+    output wire [15:0]           sdram_wr_data    // 送往 SDRAM 的写数据
 );
 
-    assign wr_len = target_len;
-    assign rd_len = target_len;
+    sdram_fifo_ctrl #(
+        .DATA_WIDTH(16),  // 数据位宽 (16-bit)
+        .FIFO_DEPTH(512),  // 内部 FIFO 深度
+        .ADDR_WIDTH(9),  // FIFO 水位指示位宽
+        .BURST_LEN(256),  // 单次突发读写长度
+        .BASE_ADDR(24'h000000),  // SDRAM 读写基地址
+        .MAX_ADDR(24'h3FFFFF)  // SDRAM 环形边界地址 (4M x 16bit)
+    ) u_sdram_fifo_ctrl (
+        .rst_n(rst_n),
+        // 全局异步复位 (低有效)
 
-    localparam S_IDLE = 3'd0;
-    localparam S_WRITE_REQ = 3'd1;
-    localparam S_WRITE_DATA = 3'd2;
-    localparam S_READ_REQ = 3'd3;
-    localparam S_READ_DATA = 3'd4;
-    localparam S_CHECK = 3'd5;
+        // =========================================================================
+        // 1. 用户写通道 (异步写时钟域 user_wr_clk，例如摄像头像素时钟/ADC采样时钟)
+        // =========================================================================
+        .user_wr_clk  (user_wr_clk),   // 用户写时钟
+        .user_wr_en   (user_wr_en),    // 用户写使能
+        .user_wr_data (user_wr_data),  // 用户写入数据
+        .user_wr_full (user_wr_full),  // 用户写满标志
+        .user_wr_usedw(user_wr_usedw), // 用户写已用深度
 
-    reg [ 2:0] state;
-    reg [15:0] exp_data;  // 期望读回的数据
-    reg        err_latch;  // 单次读突发中的错误锁存
+        // =========================================================================
+        // 2. 用户读通道 (异步读时钟域 user_rd_clk，例如 LCD 显示时钟/DAC回放时钟)
+        // =========================================================================
+        .user_rd_clk  (user_rd_clk),    // 用户读时钟
+        .user_rd_en   (user_rd_en),     // 用户读使能
+        .user_rd_data (user_rd_data),   // 用户读出数据
+        .user_rd_empty(user_rd_empty),  // 用户读空标志
+        .user_rd_usedw(user_rd_usedw),  // 用户读可用数据量
 
-    always @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin
-            state        <= S_IDLE;
-            wr_req       <= 1'b0;
-            rd_req       <= 1'b0;
-            wr_addr      <= 24'd0;
-            rd_addr      <= 24'd0;
-            wr_data      <= 16'd0;
-            exp_data     <= 16'd0;
-            err_latch    <= 1'b0;
-            test_pass    <= 1'b0;
-            test_err     <= 1'b0;
-            last_rd_data <= 16'd0;
-        end else begin
-            case (state)
-                S_IDLE: begin
-                    wr_req <= 1'b0;
-                    rd_req <= 1'b0;
-                    if (init_done && !rw_busy) begin
-                        if (do_write_trig) begin
-                            wr_req  <= 1'b1;
-                            wr_addr <= target_addr;
-                            wr_data <= test_wr_pattern;  // 使用顶层指定的数据
-                            state   <= S_WRITE_REQ;
-                        end else if (do_read_trig) begin
-                            rd_req    <= 1'b1;
-                            rd_addr   <= target_addr;
-                            exp_data  <= test_exp_pattern;  // 使用顶层指定的比对数据
-                            err_latch <= 1'b0;
-                            state     <= S_READ_REQ;
-                        end
-                    end
-                end
+        // ========================================================================
+        // 3. SDRAM 控制器接口 (直连 sdram_top 模块)
+        // =========================================================================
+        .sdram_clk      (clk),              // 100MHz SDRAM 控制器工作时钟
+        .sdram_init_done(sdram_init_done),  // SDRAM 初始化完成标志
+        .sdram_rw_busy  (sdram_rw_busy),    // SDRAM 控制器忙标志
+        .sdram_rw_done  (sdram_rw_done),    // SDRAM 单次突发读写完成脉冲
+        .sdram_wr_ack   (sdram_wr_ack),     // SDRAM 写应答 (提前1拍取数)
+        .sdram_rd_ack   (sdram_rd_ack),     // SDRAM 读应答 (数据有效)
+        .sdram_rd_data  (sdram_rd_data),    // SDRAM 读回数据
 
-                // ── 写分支 ──
-                S_WRITE_REQ: begin
-                    if (wr_ack) begin
-                        wr_req  <= 1'b0;
-                        wr_data <= test_wr_pattern;
-                        state   <= S_WRITE_DATA;
-                    end
-                end
 
-                S_WRITE_DATA: begin
-                    if (wr_ack) begin
-                        wr_data <= test_wr_pattern;
-                    end
-
-                    if (rw_done) begin
-                        state <= S_IDLE;
-                    end
-                end
-
-                // ── 读分支 ──
-                S_READ_REQ: begin
-                    if (rd_ack) begin
-                        rd_req       <= 1'b0;
-                        last_rd_data <= rd_data;
-                        if (rd_data != exp_data) begin
-                            err_latch <= 1'b1;
-                        end
-                        exp_data <= test_exp_pattern;
-                        state    <= S_READ_DATA;
-                    end else if (rw_busy) begin
-                        rd_req <= 1'b0;
-                    end
-                end
-
-                S_READ_DATA: begin
-                    if (rd_ack) begin
-                        last_rd_data <= rd_data;
-                        if (rd_data != exp_data) begin
-                            err_latch <= 1'b1;
-                        end
-                        exp_data <= test_exp_pattern;
-                    end
-
-                    if (rw_done) begin
-                        state <= S_CHECK;
-                    end
-                end
-
-                // ── 结果结算 ──
-                S_CHECK: begin
-                    if (err_latch) begin
-                        test_pass <= 1'b0;
-                        test_err  <= 1'b1;
-                    end else begin
-                        test_pass <= 1'b1;
-                        test_err  <= 1'b0;
-                    end
-                    state <= S_IDLE;
-                end
-
-                default: state <= S_IDLE;
-            endcase
-        end
-    end
+        .sdram_wr_req (sdram_wr_req),   // SDRAM 突发写请求
+        .sdram_rd_req (sdram_rd_req),   // SDRAM 突发读请求
+        .sdram_wr_addr(sdram_wr_addr),  // SDRAM 写起始地址
+        .sdram_rd_addr(sdram_rd_addr),  // SDRAM 读起始地址
+        .sdram_wr_len (sdram_wr_len),   // 突发写长度
+        .sdram_rd_len (sdram_rd_len),   // 突发读长度
+        .sdram_wr_data(sdram_wr_data)   // 送往 SDRAM 的写数据
+    );
 
 endmodule

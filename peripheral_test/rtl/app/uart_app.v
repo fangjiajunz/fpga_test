@@ -31,7 +31,7 @@ module uart_app (
 
     reg [23:0] temp_adders;
     reg [ 3:0] temp_led;
-
+    reg [ 7:0] wr_reg;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             temp_adders    <= 24'd0;
@@ -57,26 +57,26 @@ module uart_app (
             if (data_out_valid && (packet_type == 8'h01)) begin
                 case (data_out_addr)
                     17'd0: begin
-                        // 预留字节或 Flash 操作子命令，可按需扩展
+                        wr_reg <= data_out;
                     end
                     17'd1: begin
                         temp_adders[23:16] <= data_out;  // 地址高字节 [23:16]
                     end
                     17'd2: begin
-                        temp_adders[15:8]  <= data_out;  // 地址中字节 [15:8]
+                        temp_adders[15:8] <= data_out;  // 地址中字节 [15:8]
                     end
                     17'd3: begin
-                        temp_adders[7:0]   <= data_out;  // 地址低字节 [7:0]
+                        temp_adders[7:0] <= data_out;  // 地址低字节 [7:0]
                         // 拼接完整 24 位 Flash 写入起始地址
-                        flash_addr         <= {temp_adders[23:8], data_out};
+                        flash_addr       <= {temp_adders[23:8], data_out};
                         // 计算待写数据长度 (packet_len - 4)
-                        flash_data_len     <= (packet_len >= 17'd4) ? (packet_len - 17'd4) : 17'd0;
-                        flash_start        <= (packet_len > 17'd4);
+                        flash_data_len   <= (packet_len >= 17'd4) ? (packet_len - 17'd4) : 17'd0;
+                        flash_start      <= (packet_len > 17'd4);
                     end
                     default: begin
                         // 第 4 字节开始是实际待写入 Flash 的流式数据
                         flash_data  <= data_out;
-                        flash_wr_en <= 1'b1;             // 产生一拍数据写入脉冲
+                        flash_wr_en <= 1'b1;  // 产生一拍数据写入脉冲
                     end
                 endcase
             end
@@ -94,7 +94,7 @@ module uart_app (
                     flash_check_ok <= 1'b1;  // 发送完成且校验正确，给下游 Flash 模块发 check_ok 信号
                     led            <= 4'b0001;
                 end else if (packet_type == 8'h00) begin
-                    led            <= temp_led;
+                    led <= temp_led;
                 end
             end
         end
