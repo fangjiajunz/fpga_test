@@ -22,7 +22,7 @@ module sync_fifo #(
 
     localparam DEPTH = 1 << ADDR_WIDTH;
 
-    reg [DATA_WIDTH-1:0] mem [0:DEPTH-1];
+    (* ramstyle = "logic" *) reg [DATA_WIDTH-1:0] mem [0:DEPTH-1];
     reg [ADDR_WIDTH:0]   wr_ptr;
     reg [ADDR_WIDTH:0]   rd_ptr;
 

@@ -48,6 +48,7 @@ module w25q16_phy (
     localparam [2:0] S_PROG_CMD = 3'd3;
     localparam [2:0] S_POLL_STATUS = 3'd4;
     localparam [2:0] S_READ_CMD = 3'd5;
+    localparam [2:0] S_POLL_WAIT = 3'd6;
 
     reg  [ 2:0] current_state;
 
@@ -59,6 +60,8 @@ module w25q16_phy (
     reg  [ 3:0] tx_cnt;
     reg  [ 3:0] rx_cnt;
     reg  [ 7:0] status_reg;
+    reg  [15:0] poll_delay_cnt;    // 轮询间隔延时 (10us @ 50MHz)
+    reg  [25:0] poll_timeout_cnt;  // 轮询看门狗防死锁 (1.0s @ 50MHz)
 
     // SPI 控制器接口信号
     reg         spi_start;
@@ -113,6 +116,8 @@ module w25q16_phy (
             tx_cnt          <= 4'd0;
             rx_cnt          <= 4'd0;
             status_reg      <= 8'hFF;
+            poll_delay_cnt  <= 16'd0;
+            poll_timeout_cnt <= 26'd0;
             spi_start       <= 1'b0;
             spi_burst_len   <= 8'd0;
             spi_tx_byte     <= 8'd0;
@@ -186,13 +191,12 @@ module w25q16_phy (
                     end
 
                     if (spi_done) begin
-                        tx_cnt        <= 4'd0;
-                        rx_cnt        <= 4'd0;
-                        status_reg    <= 8'hFF;
-                        spi_burst_len <= 8'd2;  // 0x05 + Dummy
-                        spi_tx_byte   <= CMD_READ_STATUS1;
-                        spi_start     <= 1'b1;
-                        current_state <= S_POLL_STATUS;
+                        tx_cnt           <= 4'd0;
+                        rx_cnt           <= 4'd0;
+                        status_reg       <= 8'hFF;
+                        poll_delay_cnt   <= 16'd500;        // CS 高电平恢复 10us
+                        poll_timeout_cnt <= 26'd50_000_000; // 最长等待 1.0s 防死锁
+                        current_state    <= S_POLL_WAIT;
                     end
                 end
 
@@ -212,36 +216,65 @@ module w25q16_phy (
                     end
 
                     if (spi_done) begin
-                        tx_cnt        <= 4'd0;
-                        rx_cnt        <= 4'd0;
-                        status_reg    <= 8'hFF;
+                        tx_cnt           <= 4'd0;
+                        rx_cnt           <= 4'd0;
+                        status_reg       <= 8'hFF;
+                        poll_delay_cnt   <= 16'd500;        // CS 高电平恢复 10us
+                        poll_timeout_cnt <= 26'd50_000_000; // 最长等待 1.0s 防死锁
+                        current_state    <= S_POLL_WAIT;
+                    end
+                end
+
+                S_POLL_WAIT: begin
+                    if (poll_timeout_cnt > 26'd0) begin
+                        poll_timeout_cnt <= poll_timeout_cnt - 1'b1;
+                    end
+
+                    if (poll_timeout_cnt == 26'd0) begin
+                        // 超时强制自愈退出，避免死锁
+                        wr_done       <= 1'b1;
+                        rdy           <= 1'b1;
+                        current_state <= S_IDLE;
+                    end else if (poll_delay_cnt == 16'd0) begin
                         spi_burst_len <= 8'd2;  // 0x05 + Dummy
                         spi_tx_byte   <= CMD_READ_STATUS1;
                         spi_start     <= 1'b1;
                         current_state <= S_POLL_STATUS;
+                    end else begin
+                        poll_delay_cnt <= poll_delay_cnt - 1'b1;
                     end
                 end
 
                 S_POLL_STATUS: begin
-                    if (spi_tx_req) begin
-                        spi_tx_byte <= DUMMY_BYTE;
+                    if (poll_timeout_cnt > 26'd0) begin
+                        poll_timeout_cnt <= poll_timeout_cnt - 1'b1;
                     end
 
-                    if (spi_rx_valid) begin
-                        status_reg <= spi_rx_byte;
-                    end
+                    if (poll_timeout_cnt == 26'd0) begin
+                        // 超时强制退出，避免死锁
+                        wr_done       <= 1'b1;
+                        rdy           <= 1'b1;
+                        current_state <= S_IDLE;
+                    end else begin
+                        if (spi_tx_req) begin
+                            spi_tx_byte <= DUMMY_BYTE;
+                        end
 
-                    if (spi_done) begin
-                        if (poll_wip == 1'b1) begin
-                            // WIP=1 表示内部擦写仍在进行，继续轮询读状态
-                            spi_burst_len <= 8'd2;
-                            spi_tx_byte   <= CMD_READ_STATUS1;
-                            spi_start     <= 1'b1;
-                        end else begin
-                            // 擦除/写入完全结束
-                            wr_done       <= 1'b1;
-                            rdy           <= 1'b1;
-                            current_state <= S_IDLE;
+                        if (spi_rx_valid) begin
+                            status_reg <= spi_rx_byte;
+                        end
+
+                        if (spi_done) begin
+                            if (poll_wip == 1'b1) begin
+                                // WIP=1 表示内部擦写仍在进行，延时 10us 后再次轮询
+                                poll_delay_cnt <= 16'd500;
+                                current_state  <= S_POLL_WAIT;
+                            end else begin
+                                // 擦除/写入完全结束
+                                wr_done       <= 1'b1;
+                                rdy           <= 1'b1;
+                                current_state <= S_IDLE;
+                            end
                         end
                     end
                 end

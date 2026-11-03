@@ -20,7 +20,7 @@ module sdram_fifo_ctrl #(
     input wire rst_n,  // 全局异步复位 (低有效)
 
     // =========================================================================
-    // 1. 用户写通道 (异步写时钟域 user_wr_clk，例如摄像头像素时钟/ADC采样时钟)
+    // 1. 用户写通道 (异步写时钟域 user_wr_clk，例如摄像头像素时钟/ADC采样时钟/50M系统时钟)
     // =========================================================================
     input  wire                  user_wr_clk,   // 用户写时钟
     input  wire                  user_wr_en,    // 用户写使能
@@ -29,7 +29,7 @@ module sdram_fifo_ctrl #(
     output wire [ADDR_WIDTH-1:0] user_wr_usedw, // 用户写已用深度
 
     // =========================================================================
-    // 2. 用户读通道 (异步读时钟域 user_rd_clk，例如 LCD 显示时钟/DAC回放时钟)
+    // 2. 用户读通道 (异步读时钟域 user_rd_clk，例如 LCD 显示时钟/DAC回放时钟/50M系统时钟)
     // =========================================================================
     input  wire                  user_rd_clk,    // 用户读时钟
     input  wire                  user_rd_en,     // 用户读使能
@@ -61,12 +61,20 @@ module sdram_fifo_ctrl #(
     assign sdram_rd_len = BURST_LEN[9:0];
 
     // =========================================================================
-    // 内部 FIFO 信号定义
+    // 内部 FIFO 信号定义与突发水线判定 (均在 sdram_clk 域)
     // =========================================================================
-    wire wr_fifo_burst_ready;
-    wire wr_fifo_empty;
-    wire rd_fifo_burst_ready;
-    wire rd_fifo_full;
+    wire [ADDR_WIDTH-1:0] wr_fifo_rd_usedw;
+    wire [ADDR_WIDTH-1:0] rd_fifo_wr_usedw;
+    wire                  wr_fifo_burst_ready;
+    wire                  wr_fifo_empty;
+    wire                  rd_fifo_burst_ready;
+    wire                  rd_fifo_full;
+
+    // 写 FIFO 读侧 (面向 SDRAM): 已存字数 >= 突发长度，允许启动 SDRAM 突发写
+    assign wr_fifo_burst_ready = (wr_fifo_rd_usedw >= BURST_LEN[ADDR_WIDTH-1:0]);
+
+    // 读 FIFO 写侧 (面向 SDRAM): 剩余可用空间 >= 突发长度，允许启动 SDRAM 突发读
+    assign rd_fifo_burst_ready = (rd_fifo_wr_usedw <= (FIFO_DEPTH - BURST_LEN));
 
     // =========================================================================
     // 实例化写 FIFO (User -> SDRAM)
@@ -94,8 +102,8 @@ module sdram_fifo_ctrl #(
         .rd_data        (sdram_wr_data),
         .rd_empty       (wr_fifo_empty),
         .rd_almost_empty(),
-        .rd_usedw       (),
-        .rd_burst_ready (wr_fifo_burst_ready)
+        .rd_usedw       (wr_fifo_rd_usedw),
+        .rd_burst_ready ()
     );
 
     // =========================================================================
@@ -115,7 +123,7 @@ module sdram_fifo_ctrl #(
         .wr_data        (sdram_rd_data),
         .wr_full        (rd_fifo_full),
         .wr_almost_full (),
-        .wr_usedw       (),
+        .wr_usedw       (rd_fifo_wr_usedw),
         .wr_burst_ready (),
         // 用户读端
         .rd_clk         (user_rd_clk),
@@ -125,25 +133,33 @@ module sdram_fifo_ctrl #(
         .rd_empty       (user_rd_empty),
         .rd_almost_empty(),
         .rd_usedw       (user_rd_usedw),
-        .rd_burst_ready (rd_fifo_burst_ready)
+        .rd_burst_ready ()
     );
 
     // =========================================================================
     // SDRAM 突发调度状态机 (在 sdram_clk 域)
     // =========================================================================
-    localparam [1:0] S_IDLE = 2'd0;
+    localparam [1:0] S_IDLE       = 2'd0;
     localparam [1:0] S_WAIT_WRITE = 2'd1;
-    localparam [1:0] S_WAIT_READ = 2'd2;
+    localparam [1:0] S_WAIT_READ  = 2'd2;
 
-    reg [1:0] state;
+    reg [ 1:0] state;
+    reg [23:0] written_burst_cnt;
+    reg [23:0] read_burst_cnt;
+
+    // SDRAM 读就绪条件：读 FIFO 有充足余量，且 SDRAM 中有未读出的已写入突发块
+    wire sdram_rd_ready = rd_fifo_burst_ready && (written_burst_cnt != read_burst_cnt);
 
     always @(posedge sdram_clk or negedge rst_n) begin
         if (!rst_n) begin
-            state         <= S_IDLE;
-            sdram_wr_req  <= 1'b0;
-            sdram_rd_req  <= 1'b0;
-            sdram_wr_addr <= BASE_ADDR;
-            sdram_rd_addr <= BASE_ADDR;
+            state             <= S_IDLE;
+            sdram_wr_req      <= 1'b0;
+            sdram_rd_req      <= 1'b0;
+            sdram_wr_addr     <= BASE_ADDR;
+            sdram_rd_addr     <= BASE_ADDR;
+            written_burst_cnt <= 24'd0;
+            read_burst_cnt    <= 24'd0;
+
         end else begin
             case (state)
                 S_IDLE: begin
@@ -155,7 +171,7 @@ module sdram_fifo_ctrl #(
                         if (wr_fifo_burst_ready) begin
                             sdram_wr_req <= 1'b1;
                             state        <= S_WAIT_WRITE;
-                        end else if (rd_fifo_burst_ready) begin
+                        end else if (sdram_rd_ready) begin
                             sdram_rd_req <= 1'b1;
                             state        <= S_WAIT_READ;
                         end
@@ -170,7 +186,8 @@ module sdram_fifo_ctrl #(
 
                     // 突发完成，地址递增并环形回卷
                     if (sdram_rw_done) begin
-                        state <= S_IDLE;
+                        state             <= S_IDLE;
+                        written_burst_cnt <= written_burst_cnt + 1'b1;
                         if (sdram_wr_addr + BURST_LEN >= MAX_ADDR) begin
                             sdram_wr_addr <= BASE_ADDR;
                         end else begin
@@ -185,7 +202,8 @@ module sdram_fifo_ctrl #(
                     end
 
                     if (sdram_rw_done) begin
-                        state <= S_IDLE;
+                        state          <= S_IDLE;
+                        read_burst_cnt <= read_burst_cnt + 1'b1;
                         if (sdram_rd_addr + BURST_LEN >= MAX_ADDR) begin
                             sdram_rd_addr <= BASE_ADDR;
                         end else begin

@@ -61,7 +61,9 @@ module sdram_rw_ctrl #(
             cur_addr   <= 24'd0;
             cur_len    <= 10'd0;
             last_rw    <= 1'b1;  // 复位默认置 1，若首次同时到来优先执行写
-        end else if (init_done && (state == `W_IDLE)) begin
+        end else if (rw_bus_ack) begin
+            rw_bus_req <= 1'b0;  // 已经拿到总线许可，撤销请求
+        end else if (init_done && (state == `W_IDLE) && !rw_bus_req) begin
             case ({
                 wr_req, rd_req
             })
@@ -105,8 +107,6 @@ module sdram_rw_ctrl #(
                     rw_bus_req <= 1'b0;
                 end
             endcase
-        end else if (rw_bus_ack && (state == `W_ACTIVE)) begin
-            rw_bus_req <= 1'b0;  // 已经拿到总线并进入激活状态，撤销请求
         end
     end
 

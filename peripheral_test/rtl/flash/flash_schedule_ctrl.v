@@ -86,10 +86,12 @@ module flash_schedule_ctrl (
     localparam [1:0] S_WAIT_RDY  = 2'd2;
 
     reg [1:0] current_state;
+    reg [4:0] busy_timeout;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             current_state <= S_IDLE;
+            busy_timeout  <= 5'd0;
             fifo1_rdreq   <= 1'b0;
             fifo2_rdreq   <= 1'b0;
             erase_en      <= 1'b0;
@@ -106,6 +108,7 @@ module flash_schedule_ctrl (
 
             case (current_state)
                 S_IDLE: begin
+                    busy_timeout <= 5'd0;
                     if (rdy) begin
                         if (!fifo2_empty) begin
                             // 读请求优先派发
@@ -129,9 +132,12 @@ module flash_schedule_ctrl (
                 end
 
                 S_WAIT_BUSY: begin
-                    // 保护拍：等待物理层响应命令并拉低 rdy
-                    if (!rdy) begin
+                    // 保护拍：等待物理层响应命令并拉低 rdy (超时兜底防死锁)
+                    if (!rdy || (busy_timeout == 5'd15)) begin
+                        busy_timeout  <= 5'd0;
                         current_state <= S_WAIT_RDY;
+                    end else begin
+                        busy_timeout <= busy_timeout + 1'b1;
                     end
                 end
 
