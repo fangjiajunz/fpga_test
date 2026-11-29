@@ -1,20 +1,27 @@
 `timescale 1ns / 1ps
 
 // ==============================================================================
-// 模块名称 : test_top
-// 模块功能 : 串口-SDRAM-Flash 转存与校验系统测试顶层
-//   1. 串口接收上位机数据，通过 decode 解码并由 sdram_flash_bridge 写入 SDRAM
-//   2. 采用 sdram_test_self 实现 SDRAM 读写分离 (双异步 FIFO 隔离)
-//   3. 校验通过 (check_ok) 后，自动触发将 SDRAM 中的数据读取并写入 Flash (W25Q16)
-//   4. 按键 key[1] 触发时，直接从 Flash 读取数据并通过串口 TX 发送回上位机
+// 模块名称 : app
+// 模块功能 : 应用业务编排核心 (Application Core)
+//   1. 接收 top.v 提供的干净同步时钟与同步释放复位
+//   2. 串口接收上位机数据，通过 decode 解码并由 sdram_flash_bridge 写入 SDRAM
+//   3. 采用 sdram_test_self 实现 SDRAM 读写分离 (双异步 FIFO 隔离)
+//   4. 校验通过 (check_ok) 后，自动触发将 SDRAM 中的数据读取并写入 Flash (W25Q16)
+//   5. 按键 key[1] 触发时，直接从 Flash 读取数据并通过串口 TX 发送回上位机
 // ==============================================================================
 
-module test_top #(
+module app #(
     parameter UART_BPS = 115200,
-    parameter CLK_FREQ = 50_000_000
+    parameter CLK_FREQ = 50_000_000,
+    parameter I2C_FREQ = 100_000
 ) (
-    input wire sys_clk,    // 50MHz 板载系统时钟
-    input wire sys_rst_n,  // 全局异步复位 (低有效)
+    // 时钟与复位基础设施输入 (来自 top.v)
+    input wire sys_clk,
+    input wire rst_n_sys,
+    input wire clk_100m,
+    input wire clk_100m_shift,
+    input wire rst_n_100m,
+    input wire pll_locked,
 
     // 串口物理接口
     input  wire uart_rxd,
@@ -30,53 +37,26 @@ module test_top #(
     output wire spi_mosi,
     input  wire spi_miso,
 
+    // IIC 总线物理引脚 (EEPROM AT24)
+    inout  wire iic_scl,
+    inout  wire iic_sda,
+
     // SDRAM 物理芯片接口
-    output wire        sdram_clk,    // SDRAM 芯片时钟 (-75° 相位偏移)
-    output wire        sdram_cke,    // SDRAM 时钟使能
-    output wire        sdram_cs_n,   // SDRAM 片选
-    output wire        sdram_ras_n,  // SDRAM 行有效
-    output wire        sdram_cas_n,  // SDRAM 列有效
-    output wire        sdram_we_n,   // SDRAM 写有效
-    output wire [ 1:0] sdram_ba,     // SDRAM Bank 地址
-    output wire [12:0] sdram_addr,   // SDRAM 行/列地址
-    output wire [ 1:0] sdram_dqm,    // SDRAM 数据掩码
-    inout  wire [15:0] sdram_data    // SDRAM 双向数据总线
+    output wire        sdram_clk,
+    output wire        sdram_cke,
+    output wire        sdram_cs_n,
+    output wire        sdram_ras_n,
+    output wire        sdram_cas_n,
+    output wire        sdram_we_n,
+    output wire [ 1:0] sdram_ba,
+    output wire [12:0] sdram_addr,
+    output wire [ 1:0] sdram_dqm,
+    inout  wire [15:0] sdram_data
 );
 
     // ================================================================
-    // 1. PLL 时钟与复位同步管理
-    // ================================================================
-    wire clk_100m;
-    wire clk_100m_shift;
-    wire pll_locked;
-
-    pll_100m u_pll_100m (
-        .areset(!sys_rst_n),
-        .inclk0(sys_clk),
-        .c0    (clk_100m),
-        .c1    (clk_100m_shift),
-        .locked(pll_locked)
-    );
-
-    wire rst_n_100m;
-    rst_sync u_rst_sync_100m (
-        .clk        (clk_100m),
-        .async_rst_n(sys_rst_n),
-        .ext_en     (pll_locked),
-        .sync_rst_n (rst_n_100m)
-    );
-
-    wire rst_n_sys;
-    rst_sync u_rst_sync_sys (
-        .clk        (sys_clk),
-        .async_rst_n(sys_rst_n),
-        .ext_en     (pll_locked),
-        .sync_rst_n (rst_n_sys)
-    );
-
-    // ================================================================
-    // 2. 板载按键消抖
-    // key[0]: 预留复位/调试按键
+    // 1. 板载按键消抖
+    // key[0]: 手动触发 AT24 EEPROM I2C 读写校验
     // key[1]: 手动触发从 Flash 读取数据并通过串口 TX 发送回上位机
     // ================================================================
     wire btn_edge_0;
@@ -105,7 +85,7 @@ module test_top #(
     );
 
     // ================================================================
-    // 3. 串口收发驱动 (uart_core)
+    // 2. 串口收发驱动 (uart_core)
     // ================================================================
     wire [7:0] uart_rx_data;
     wire       uart_rx_valid;
@@ -137,7 +117,7 @@ module test_top #(
     );
 
     // ================================================================
-    // 4. 串口协议解析层 (decode)
+    // 3. 串口协议解析层 (decode)
     // ================================================================
     wire        data_out_valid;
     wire [ 7:0] data_out;
@@ -164,7 +144,7 @@ module test_top #(
     );
 
     // ================================================================
-    // 5. 串口应用层 (uart_app): 提取报文起始、Flash 地址与数据流
+    // 4. 串口应用层 (uart_app): 提取报文起始、Flash 地址与数据流
     // ================================================================
     wire        flash_start;
     wire [16:0] flash_data_len;
@@ -186,8 +166,8 @@ module test_top #(
         .packet_error  (packet_error),
         .check_ok      (check_ok),
 
-        .tx_data       (),
-        .tx_wrreq      (),
+        .tx_data (),
+        .tx_wrreq(),
 
         .flash_start   (flash_start),
         .flash_data_len(flash_data_len),
@@ -201,7 +181,7 @@ module test_top #(
     );
 
     // ================================================================
-    // 6. SDRAM 控制器底层 (sdram_top)
+    // 5. SDRAM 控制器底层 (sdram_top)
     // ================================================================
     wire        sdram_wr_req;
     wire        sdram_rd_req;
@@ -251,7 +231,7 @@ module test_top #(
     );
 
     // ================================================================
-    // 7. SDRAM 读写分离抽象层 (sdram_test_self)
+    // 6. SDRAM 读写分离抽象层 (sdram_test_self)
     //    双异步 FIFO 实现用户时钟域 (50MHz) 与 SDRAM 控制器 (100MHz) 解耦
     // ================================================================
     wire        sdram_user_wr_en;
@@ -272,22 +252,22 @@ module test_top #(
         .BASE_ADDR (24'h000000),
         .MAX_ADDR  (24'h3FFFFF)
     ) u_sdram_test_self (
-        .clk            (clk_100m),
-        .rst_n          (rst_n_100m),
+        .clk  (clk_100m),
+        .rst_n(rst_n_100m),
 
         // 用户写通道 (50MHz sys_clk)
-        .user_wr_clk    (sys_clk),
-        .user_wr_en     (sdram_user_wr_en),
-        .user_wr_data   (sdram_user_wr_data),
-        .user_wr_full   (sdram_user_wr_full),
-        .user_wr_usedw  (sdram_user_wr_usedw),
+        .user_wr_clk  (sys_clk),
+        .user_wr_en   (sdram_user_wr_en),
+        .user_wr_data (sdram_user_wr_data),
+        .user_wr_full (sdram_user_wr_full),
+        .user_wr_usedw(sdram_user_wr_usedw),
 
         // 用户读通道 (50MHz sys_clk)
-        .user_rd_clk    (sys_clk),
-        .user_rd_en     (sdram_user_rd_en),
-        .user_rd_data   (sdram_user_rd_data),
-        .user_rd_empty  (sdram_user_rd_empty),
-        .user_rd_usedw  (sdram_user_rd_usedw),
+        .user_rd_clk  (sys_clk),
+        .user_rd_en   (sdram_user_rd_en),
+        .user_rd_data (sdram_user_rd_data),
+        .user_rd_empty(sdram_user_rd_empty),
+        .user_rd_usedw(sdram_user_rd_usedw),
 
         // 直连底层 sdram_top 控制器
         .sdram_init_done(sdram_init_done),
@@ -297,17 +277,17 @@ module test_top #(
         .sdram_rd_ack   (sdram_rd_ack),
         .sdram_rd_data  (sdram_rd_data),
 
-        .sdram_wr_req   (sdram_wr_req),
-        .sdram_rd_req   (sdram_rd_req),
-        .sdram_wr_addr  (sdram_wr_addr),
-        .sdram_rd_addr  (sdram_rd_addr),
-        .sdram_wr_len   (sdram_wr_len),
-        .sdram_rd_len   (sdram_rd_len),
-        .sdram_wr_data  (sdram_wr_data)
+        .sdram_wr_req (sdram_wr_req),
+        .sdram_rd_req (sdram_rd_req),
+        .sdram_wr_addr(sdram_wr_addr),
+        .sdram_rd_addr(sdram_rd_addr),
+        .sdram_wr_len (sdram_wr_len),
+        .sdram_rd_len (sdram_rd_len),
+        .sdram_wr_data(sdram_wr_data)
     );
 
     // ================================================================
-    // 8. Flash 控制器子系统 (flash_top, 基于至简设计法分层架构)
+    // 7. Flash 控制器子系统 (flash_top, 基于至简设计法分层架构)
     // ================================================================
     wire        flash_user_wr_trig;
     wire [ 1:0] flash_user_op_type;
@@ -323,99 +303,119 @@ module test_top #(
     wire        flash_user_rd_vld;
 
     flash_top u_flash_top (
-        .clk          (sys_clk),
-        .rst_n        (rst_n_sys),
+        .clk  (sys_clk),
+        .rst_n(rst_n_sys),
 
         // 写通道
-        .user_wr_trig (flash_user_wr_trig),
-        .user_op_type (flash_user_op_type),
-        .user_wr_addr (flash_user_wr_addr),
-        .user_wr_data (flash_user_wr_data),
-        .user_wr_rdy  (flash_user_wr_rdy),
-        .user_wr_done (flash_user_wr_done),
+        .user_wr_trig(flash_user_wr_trig),
+        .user_op_type(flash_user_op_type),
+        .user_wr_addr(flash_user_wr_addr),
+        .user_wr_data(flash_user_wr_data),
+        .user_wr_rdy (flash_user_wr_rdy),
+        .user_wr_done(flash_user_wr_done),
 
         // 读通道
-        .user_rd_trig (flash_user_rd_trig),
-        .user_rd_addr (flash_user_rd_addr),
-        .user_rd_rdy  (flash_user_rd_rdy),
-        .user_rd_data (flash_user_rd_data),
-        .user_rd_vld  (flash_user_rd_vld),
+        .user_rd_trig(flash_user_rd_trig),
+        .user_rd_addr(flash_user_rd_addr),
+        .user_rd_rdy (flash_user_rd_rdy),
+        .user_rd_data(flash_user_rd_data),
+        .user_rd_vld (flash_user_rd_vld),
 
         // 外部 SPI 物理引脚
-        .spi_cs_n     (spi_cs_n),
-        .spi_sclk     (spi_sclk),
-        .spi_mosi     (spi_mosi),
-        .spi_miso     (spi_miso)
+        .spi_cs_n(spi_cs_n),
+        .spi_sclk(spi_sclk),
+        .spi_mosi(spi_mosi),
+        .spi_miso(spi_miso)
     );
 
     // ================================================================
-    // 9. 串口 - SDRAM - Flash 转存与回读业务桥接器 (sdram_flash_bridge)
+    // 8. 串口 - SDRAM - Flash 转存与回读业务桥接器 (sdram_flash_bridge)
     // ================================================================
     wire status_success;
     wire status_error;
     wire status_busy;
 
     sdram_flash_bridge u_sdram_flash_bridge (
-        .clk            (sys_clk),
-        .rst_n          (rst_n_sys),
+        .clk  (sys_clk),
+        .rst_n(rst_n_sys),
 
         // 串口应用层接口
-        .flash_start    (flash_start),
-        .flash_addr     (flash_addr),
-        .flash_data_len (flash_data_len),
-        .flash_wr_en    (flash_wr_en),
-        .flash_data     (flash_data),
-        .flash_check_ok (flash_check_ok),
-        .packet_error   (packet_error),
+        .flash_start   (flash_start),
+        .flash_addr    (flash_addr),
+        .flash_data_len(flash_data_len),
+        .flash_wr_en   (flash_wr_en),
+        .flash_data    (flash_data),
+        .flash_check_ok(flash_check_ok),
+        .packet_error  (packet_error),
 
         // SDRAM 读写分离用户端口
-        .sdram_wr_en    (sdram_user_wr_en),
-        .sdram_wr_data  (sdram_user_wr_data),
-        .sdram_wr_full  (sdram_user_wr_full),
-        .sdram_wr_usedw (sdram_user_wr_usedw),
+        .sdram_wr_en   (sdram_user_wr_en),
+        .sdram_wr_data (sdram_user_wr_data),
+        .sdram_wr_full (sdram_user_wr_full),
+        .sdram_wr_usedw(sdram_user_wr_usedw),
 
-        .sdram_rd_en    (sdram_user_rd_en),
-        .sdram_rd_data  (sdram_user_rd_data),
-        .sdram_rd_empty (sdram_user_rd_empty),
-        .sdram_rd_usedw (sdram_user_rd_usedw),
+        .sdram_rd_en   (sdram_user_rd_en),
+        .sdram_rd_data (sdram_user_rd_data),
+        .sdram_rd_empty(sdram_user_rd_empty),
+        .sdram_rd_usedw(sdram_user_rd_usedw),
 
         // Flash 用户业务端口
-        .flash_wr_trig  (flash_user_wr_trig),
-        .flash_op_type  (flash_user_op_type),
-        .flash_wr_addr  (flash_user_wr_addr),
-        .flash_wr_data  (flash_user_wr_data),
-        .flash_wr_rdy   (flash_user_wr_rdy),
-        .flash_wr_done  (flash_user_wr_done),
+        .flash_wr_trig(flash_user_wr_trig),
+        .flash_op_type(flash_user_op_type),
+        .flash_wr_addr(flash_user_wr_addr),
+        .flash_wr_data(flash_user_wr_data),
+        .flash_wr_rdy (flash_user_wr_rdy),
+        .flash_wr_done(flash_user_wr_done),
 
-        .flash_rd_trig  (flash_user_rd_trig),
-        .flash_rd_addr  (flash_user_rd_addr),
-        .flash_rd_rdy   (flash_user_rd_rdy),
-        .flash_rd_data  (flash_user_rd_data),
-        .flash_rd_vld   (flash_user_rd_vld),
+        .flash_rd_trig(flash_user_rd_trig),
+        .flash_rd_addr(flash_user_rd_addr),
+        .flash_rd_rdy (flash_user_rd_rdy),
+        .flash_rd_data(flash_user_rd_data),
+        .flash_rd_vld (flash_user_rd_vld),
 
         // 按键读触发 (key[1] 触发读 Flash 回发串口)
-        .btn_read_trig  (btn_edge_1),
+        .btn_read_trig(btn_edge_1),
 
         // 串口发送端
-        .tx_data        (uart_tx_data),
-        .tx_wrreq       (uart_tx_wrreq),
-        .tx_full        (uart_tx_full),
+        .tx_data (uart_tx_data),
+        .tx_wrreq(uart_tx_wrreq),
+        .tx_full (uart_tx_full),
 
         // 状态指示
-        .status_success (status_success),
-        .status_error   (status_error),
-        .status_busy    (status_busy)
+        .status_success(status_success),
+        .status_error  (status_error),
+        .status_busy   (status_busy)
+    );
+
+    // ================================================================
+    // 9. AT24C64 EEPROM I2C 读写自检 (由 key[0] 消抖脉冲触发)
+    // ================================================================
+    wire iic_led_flag;
+
+    at24 #(
+        .CLK_FREQ   (CLK_FREQ),
+        .I2C_FREQ   (I2C_FREQ),
+        .WR_DELAY_MS(10),
+        .SLAVE_ADDR (7'h50),
+        .ADDR_16BIT (1'b1)
+    ) u_at24 (
+        .clk     (sys_clk),
+        .rst_n   (rst_n_sys),
+        .scl     (iic_scl),
+        .sda     (iic_sda),
+        .flag    (btn_edge_0),
+        .flag_led(iic_led_flag)
     );
 
     // ================================================================
     // 10. 板载 LED 状态展示
-    //   led[0]: PLL 时钟锁定指示 (常亮表示时钟稳态)
-    //   led[1]: SDRAM 初始化完成指示 (常亮表示 SDRAM 就绪)
+    //   led[0]: 系统就绪指示 (PLL 锁定且 SDRAM 初始化完成常亮)
+    //   led[1]: AT24 EEPROM I2C 读写校验通过指示 (高电平点亮)
     //   led[2]: 转存 Flash 成功指示 (高电平点亮)
     //   led[3]: 校验错误指示 (高电平点亮)
     // ================================================================
-    assign led[0] = pll_locked;
-    assign led[1] = sdram_init_done;
+    assign led[0] = pll_locked && sdram_init_done;
+    assign led[1] = iic_led_flag;
     assign led[2] = status_success;
     assign led[3] = status_error;
 

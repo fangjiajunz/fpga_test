@@ -5,16 +5,13 @@
 本仓库当前只有一个 Quartus Prime FPGA 工程 `peripheral_test/`，目标器件是 Intel Cyclone IV E `EP4CE10F17C8`。
 
 - `peripheral_test/prj/`：Quartus 工程文件（`peripheral_test.qpf`、`peripheral_test.qsf`、`system.sdc`）与 IP（`ipcore/fifo_ip`、`ipcore/rom`）。
-- `peripheral_test/rtl/`：按外设/功能分目录的 RTL。
-  - `top/`：`top.v`，只做板级引脚连接和模块例化。
-  - `app/`：应用逻辑，如 `uart_echo_app.v`。
-  - `uart/`：UART 收发与封装，`uart_core.v`、`uart_tx.v`、`uart_rx.v`。
-  - `spi/spi_phy/`：SPI 物理层与主控，`spi_phy.v`、`spi_master_top.v`。
-  - `lcd/`：LCD 驱动与显示，`lcd_driver.v`、`lcd_top.v`、`lcd_colorbar.v`、`clk_div.v` 等。
-  - `timer/`：`timer.v`、`tick_gen.v`。
-  - `key/`：按键消抖 `ax_debounce.v`。
-  - `display/`：数码管 `seg_led.v`。
-  - `test/`：验证用模块，如 `fifo_test.v`。
+- `peripheral_test/rtl/`：按分层与外设收敛组织的 RTL。
+  - `top.v`：板级芯片外壳顶层，只做物理引脚连接、时钟/复位基础设施（`pll_100m`、`rst_sync`）与 `u_app` 例化。
+  - `app/`：应用业务编排与逻辑，`app.v`（应用核顶层）、`at24.v`、`uart_app.v`、`uart_echo_app.v`、`led_ctrl_app.v`。
+  - `common/`：跨模块通用基础组件，`rst_sync.v`、`counter_mod_n.v`、`async_fifo_wrapper.v`、`ax_debounce.v`、`tick_gen.v`、`timer.v`、`sync_fifo.v`。
+  - `protocol/`：通信协议解析，`decode.v`。
+  - `periph/`：板载外设驱动与控制器，含 `uart/`、`spi/`、`i2c/`、`display/`、`flash/`、`lcd/`、`sdram/`、`atm/`。
+  - `test/`：自检、桥接与测试用模块，如 `sdram_flash_bridge.v`、`sdram_test_self.v`、`flash_test_app.v`、`fifo_test.v`。
 - `peripheral_test/sim/`：测试平台，`tb_top_uart_tx.v`、`tb_temp.v`。
 - `peripheral_test/tools/`：编译、下载、固化、清理、建工程脚本。
 - `peripheral_test/doc/`：开发板 IO 引脚分配表等硬件资料。

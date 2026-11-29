@@ -38,7 +38,7 @@
 
 set_global_assignment -name DEVICE EP4CE10F17C8
 set_global_assignment -name FAMILY "Cyclone IV E"
-set_global_assignment -name TOP_LEVEL_ENTITY test_top
+set_global_assignment -name TOP_LEVEL_ENTITY top
 set_global_assignment -name ORIGINAL_QUARTUS_VERSION 18.1.0
 set_global_assignment -name PROJECT_CREATION_TIME_DATE "16:07:18  MAY 04, 2026"
 set_global_assignment -name LAST_QUARTUS_VERSION "18.1.0 Standard Edition"
@@ -196,10 +196,10 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[1]
 set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[0]
 
 # I2C bus
-# set_location_assignment PIN_D8 -to iic_scl
-# set_location_assignment PIN_C8 -to iic_sda
-# set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to iic_scl
-# set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to iic_sda
+set_location_assignment PIN_D8 -to iic_scl
+set_location_assignment PIN_C8 -to iic_sda
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to iic_scl
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to iic_sda
 
 # SDRAM
 set_location_assignment PIN_B14 -to sdram_clk
@@ -304,59 +304,54 @@ set_global_assignment -name TIMING_ANALYZER_MULTICORNER_ANALYSIS ON
 
 
 #set_global_assignment -name VERILOG_FILE ../rtl/app/led_ctrl_app.v
-#set_global_assignment -name VERILOG_FILE ../rtl/app/uart_app.v
-
 
 set_global_assignment -name EDA_SIMULATION_TOOL "ModelSim (Verilog)"
 set_global_assignment -name EDA_TIME_SCALE "1 ps" -section_id eda_simulation
 set_global_assignment -name EDA_OUTPUT_DATA_FORMAT "VERILOG HDL" -section_id eda_simulation
 
-
-
-
-
-
-
-set_global_assignment -name VERILOG_FILE ../rtl/protocol/decode.v
+set_global_assignment -name VERILOG_FILE ../rtl/top.v
+set_global_assignment -name VERILOG_FILE ../rtl/app/app.v
+set_global_assignment -name VERILOG_FILE ../rtl/app/at24.v
 set_global_assignment -name VERILOG_FILE ../rtl/app/uart_app.v
-set_global_assignment -name VERILOG_FILE ../rtl/uart/uart_tx.v
-set_global_assignment -name VERILOG_FILE ../rtl/uart/uart_rx.v
-set_global_assignment -name VERILOG_FILE ../rtl/uart/uart_core.v
 set_global_assignment -name VERILOG_FILE ../rtl/app/uart_echo_app.v
-set_global_assignment -name VERILOG_FILE ../rtl/display/seg_led.v
-set_global_assignment -name VERILOG_FILE ../rtl/top/top.v
-set_global_assignment -name VERILOG_FILE ../rtl/timer/tick_gen.v
-set_global_assignment -name VERILOG_FILE ../rtl/spi/spi_phy/spi_phy.v
-set_global_assignment -name VERILOG_FILE ../rtl/spi/spi_phy/spi_master_top.v
-set_global_assignment -name VERILOG_FILE ../rtl/flash/sync_fifo.v
-set_global_assignment -name VERILOG_FILE ../rtl/flash/flash_store_ctrl.v
-set_global_assignment -name VERILOG_FILE ../rtl/flash/flash_read_ctrl.v
-set_global_assignment -name VERILOG_FILE ../rtl/flash/flash_schedule_ctrl.v
-set_global_assignment -name VERILOG_FILE ../rtl/flash/flash_cmd_ctrl.v
-set_global_assignment -name VERILOG_FILE ../rtl/flash/w25q16_phy.v
-set_global_assignment -name VERILOG_FILE ../rtl/flash/flash_top.v
-set_global_assignment -name VERILOG_FILE ../rtl/test/flash_test_app.v
-set_global_assignment -name VERILOG_FILE ../rtl/uart/uart_tx_arbiter.v
-set_global_assignment -name VERILOG_FILE ../rtl/key/ax_debounce.v
-set_global_assignment -name VERILOG_FILE ../rtl/lcd/clk_div.v
-set_global_assignment -name VERILOG_FILE ../rtl/lcd/rd_id.v
-set_global_assignment -name VERILOG_FILE ../rtl/lcd/lcd_driver.v
-set_global_assignment -name VERILOG_FILE ../rtl/lcd/lcd_display.v
-set_global_assignment -name VERILOG_FILE ../rtl/lcd/lcd_top.v
 set_global_assignment -name VERILOG_FILE ../rtl/common/rst_sync.v
-set_global_assignment -name SEARCH_PATH ../rtl/sdram
-set_global_assignment -name VERILOG_FILE ../rtl/sdram/sdram_init.v
-set_global_assignment -name VERILOG_FILE ../rtl/sdram/sdram_refresh.v
-set_global_assignment -name VERILOG_FILE ../rtl/sdram/sdram_rw_ctrl.v
-set_global_assignment -name VERILOG_FILE ../rtl/sdram/sdram_arbiter.v
-set_global_assignment -name VERILOG_FILE ../rtl/sdram/sdram_phy.v
-set_global_assignment -name VERILOG_FILE ../rtl/sdram/sdram_top.v
+set_global_assignment -name VERILOG_FILE ../rtl/common/counter_mod_n.v
+set_global_assignment -name VERILOG_FILE ../rtl/common/async_fifo_wrapper.v
+set_global_assignment -name VERILOG_FILE ../rtl/common/ax_debounce.v
+set_global_assignment -name VERILOG_FILE ../rtl/common/tick_gen.v
+set_global_assignment -name VERILOG_FILE ../rtl/common/sync_fifo.v
+set_global_assignment -name VERILOG_FILE ../rtl/protocol/decode.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/uart/uart_tx.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/uart/uart_rx.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/uart/uart_core.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/uart/uart_tx_arbiter.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/spi/spi_phy.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/spi/spi_master_top.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/display/seg_led.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/i2c/i2c_master.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/flash/flash_store_ctrl.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/flash/flash_read_ctrl.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/flash/flash_schedule_ctrl.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/flash/flash_cmd_ctrl.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/flash/w25q16_phy.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/flash/flash_top.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/lcd/clk_div.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/lcd/rd_id.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/lcd/lcd_driver.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/lcd/lcd_display.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/lcd/lcd_top.v
+set_global_assignment -name SEARCH_PATH ../rtl/periph/sdram
+set_global_assignment -name VERILOG_FILE ../rtl/periph/sdram/sdram_init.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/sdram/sdram_refresh.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/sdram/sdram_rw_ctrl.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/sdram/sdram_arbiter.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/sdram/sdram_phy.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/sdram/sdram_top.v
+set_global_assignment -name VERILOG_FILE ../rtl/periph/sdram/sdram_fifo_ctrl.v
+set_global_assignment -name VERILOG_FILE ../rtl/test/flash_test_app.v
 set_global_assignment -name VERILOG_FILE ../rtl/test/sdram_test_app.v
 set_global_assignment -name VERILOG_FILE ../rtl/test/sdram_report_app.v
-set_global_assignment -name VERILOG_FILE ../rtl/common/async_fifo_wrapper.v
-set_global_assignment -name VERILOG_FILE ../rtl/sdram/sdram_fifo_ctrl.v
 set_global_assignment -name VERILOG_FILE ../rtl/test/sdram_test_self.v
-set_global_assignment -name VERILOG_FILE ../rtl/test/test_top.v
 set_global_assignment -name VERILOG_FILE ../rtl/test/sdram_flash_bridge.v
 set_global_assignment -name SDC_FILE system.sdc
 set_global_assignment -name QIP_FILE ipcore/fifo_ip/fifo_8x64.qip
