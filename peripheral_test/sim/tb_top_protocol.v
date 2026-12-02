@@ -80,9 +80,8 @@ module tb_top_protocol;
         #(CLK_PERIOD * 20);
 
         $display("--- Step 1: Send LED command packet (LED -> 4'b0101) ---");
-        // 包格式: SYNC(0x55, 0x55, 0x55) + TYPE(0x00) + LEN(0x00, 0x01) + PAYLOAD(0x05) + CHECKSUM
+        // 包格式: SYNC(0x55, 0x55) + TYPE(0x00) + LEN(0x00, 0x01) + PAYLOAD(0x05) + CHECKSUM
         // CHECKSUM = (TYPE 0x00 + LEN_H 0x00 + LEN_L 0x01 + PAYLOAD 0x05) = 0x06
-        send_uart_byte(8'h55);
         send_uart_byte(8'h55);
         send_uart_byte(8'h55);
         send_uart_byte(8'h00);
@@ -102,8 +101,7 @@ module tb_top_protocol;
         end
 
         $display("--- Step 2: Send LED command packet (LED -> 4'b1010) ---");
-        // 包格式: 0x55, 0x55, 0x55, 0x00, 0x00, 0x01, 0x0A, CHECKSUM = 0x00 + 0x00 + 0x01 + 0x0A = 0x0B
-        send_uart_byte(8'h55);
+        // 包格式: 0x55, 0x55, 0x00, 0x00, 0x01, 0x0A, CHECKSUM = 0x00 + 0x00 + 0x01 + 0x0A = 0x0B
         send_uart_byte(8'h55);
         send_uart_byte(8'h55);
         send_uart_byte(8'h00);
@@ -123,7 +121,6 @@ module tb_top_protocol;
 
         $display("--- Step 3: Send Corrupted Checksum Packet (Should be rejected) ---");
         // 发送损坏校验和，LED 应当保持 4'b1010
-        send_uart_byte(8'h55);
         send_uart_byte(8'h55);
         send_uart_byte(8'h55);
         send_uart_byte(8'h00);

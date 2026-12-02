@@ -29,7 +29,7 @@ def build_frame(packet_type: int, subcmd: int, flash_addr: int, data_payload: by
     if force_bad_checksum:
         checksum = (checksum + 1) & 0xFF
 
-    return bytes([0x55, 0x55, 0x55]) + body + bytes([checksum])
+    return bytes([0x55, 0x55]) + body + bytes([checksum])
 
 
 def hex_str(data: bytes) -> str:

@@ -3,7 +3,7 @@
 FPGA 串口协议自动化测试脚本 (流式直通架构版)
 ------------------------------------------------------------
 协议格式：
-  [帧头 3B: 0x55 0x55 0x55] + [类型 1B] + [长度高 1B] + [长度低 1B] + [数据 NB] + [校验和 1B]
+  [帧头 2B: 0x55 0x55] + [类型 1B] + [长度高 1B] + [长度低 1B] + [数据 NB] + [校验和 1B]
   - 类型 0x00: 命令包 (0~8 字节，第 0 字节控制 LED)
   - 类型 0x01: 大数据包 (1~65536 字节)
   - 校验和: 从 [类型] 开始至 [数据] 结束的累加和低 8 位
@@ -34,7 +34,7 @@ def build_frame(packet_type: int, payload: bytes, force_bad_checksum: bool = Fal
     if force_bad_checksum:
         checksum = (checksum + 1) & 0xFF  # 故意注入错误校验和
 
-    return bytes([0x55, 0x55, 0x55]) + body + bytes([checksum])
+    return bytes([0x55, 0x55]) + body + bytes([checksum])
 
 
 def hex_str(data: bytes) -> str:
@@ -133,9 +133,9 @@ def run_tests(ser: serial.Serial):
     # -------------------------------------------------------------
     print("\n[测试用例 4] 异常报文硬拦截与状态机复位测试")
 
-    # 4.1 帧头损坏硬拦截 (前导码不是连续 3 个 0x55)
+    # 4.1 帧头损坏硬拦截 (前导码不是连续 2 个 0x55)
     total += 1
-    corrupt_header_frame = bytes([0x55, 0x55, 0xAA, 0x00, 0x00, 0x01, 0x01, 0x02])
+    corrupt_header_frame = bytes([0x55, 0xAA, 0x00, 0x00, 0x01, 0x01, 0x02])
     ser.reset_input_buffer()
     ser.write(corrupt_header_frame)
     recv = ser.read(1)

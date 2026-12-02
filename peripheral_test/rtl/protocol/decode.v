@@ -1,5 +1,9 @@
 
-module decode (
+`timescale 1ns / 1ps
+
+module decode #(
+    parameter integer SYNC_BYTES = 2  // 同步头连续字节数 (默认 2 字节 0x55 0x55)
+) (
     // 时钟与全局复位
     input  wire        sys_clk,
     input  wire        sys_rst_n,
@@ -26,7 +30,8 @@ module decode (
     // ==========================================================================
     // 协议特定常量
     localparam [7:0] SYNC_BYTE = 8'h55;  // 同步头字节
-    localparam [1:0] SYNC_CNT_TARGET = 2'd2;  // 连续检测第3个(0,1,2)时完成同步
+    localparam integer SYNC_CNT_TARGET_INT = (SYNC_BYTES > 1) ? (SYNC_BYTES - 1) : 0;
+    localparam [1:0] SYNC_CNT_TARGET = SYNC_CNT_TARGET_INT[1:0];  // 连续检测第 SYNC_BYTES 个时完成同步
     localparam [7:0] PKT_TYPE_CMD = 8'h00;  // 命令包类型
     localparam [7:0] PKT_TYPE_DATA = 8'h01;  // 大数据包类型
     localparam [16:0] CMD_MAX_LEN = 17'd8;  // 命令包最大有效长度
@@ -71,7 +76,7 @@ module decode (
         next_state = current_state;
 
         case (current_state)
-            // 等待连续 3 个同步头 0x55
+            // 等待连续 SYNC_BYTES 个同步头 0x55 (默认 2 个: 0x55 0x55)
             S_IDLE: begin
                 if (data_ready && (in_data == SYNC_BYTE) && (begin_counter == SYNC_CNT_TARGET)) next_state = S_TYPE;
             end
@@ -163,7 +168,7 @@ module decode (
 
             case (current_state)
                 // --------------------------------------------------------------
-                // S_IDLE: 检索连续3个 0x55 同步头
+                // S_IDLE: 检索连续 SYNC_BYTES 个 0x55 同步头 (默认 0x55 0x55)
                 // --------------------------------------------------------------
                 S_IDLE: begin
                     data_cnt  <= 17'd0;

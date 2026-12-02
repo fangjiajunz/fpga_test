@@ -2,9 +2,9 @@
 
 // ==============================================================================
 // 模块名称 : tb_i2c_at24
-// 模块功能 : 自检验证 i2c_master 与 at24
-//   1. at24 端到端测试：写入 8 位字地址 EEPROM -> 等待写周期 -> 随机读回读并点亮 flag_led
-//   2. 连续两次按键触发，验证地址与数据自增 (0x12/0xA6, 0x13/0xA7)
+// 模块功能 : 自检验证 i2c_master 与纯外部接口版 at24
+//   1. at24 外部指定地址写/读通道：wr_en/wr_addr/wr_din、rd_en/rd_addr/rd_dout/rd_valid、busy/done/err_nack
+//   2. 覆盖写入、并发冲突、写 NACK 与读 NACK 保护等边界场景
 //   3. 16 位字地址模式 (reg_addr_len=1) + 从机时钟延展 (Clock Stretching) + NACK 检测
 // ==============================================================================
 
@@ -19,15 +19,23 @@ module tb_i2c_at24;
     end
 
     // -------------------------------------------------------------------------
-    // 1. 测试一：at24 (8 位字地址 EEPROM 自检应用)
+    // 1. 测试一：at24 (AT24C64 16 位字地址 EEPROM 纯外部接口控制)
     // -------------------------------------------------------------------------
     wire scl_at24;
     wire sda_at24;
     pullup(scl_at24);
     pullup(sda_at24);
 
-    reg  at24_flag;
-    wire at24_led;
+    reg         at24_wr_en;
+    reg  [15:0] at24_wr_addr;
+    reg  [ 7:0] at24_wr_din;
+    reg         at24_rd_en;
+    reg  [15:0] at24_rd_addr;
+    wire [ 7:0] at24_rd_dout;
+    wire        at24_rd_valid;
+    wire        at24_busy;
+    wire        at24_done;
+    wire        at24_err_nack;
 
     at24 #(
         .CLK_FREQ   (5_000_000),
@@ -40,12 +48,20 @@ module tb_i2c_at24;
         .rst_n   (rst_n),
         .scl     (scl_at24),
         .sda     (sda_at24),
-        .flag    (at24_flag),
-        .flag_led(at24_led)
+        .wr_en   (at24_wr_en),
+        .wr_addr (at24_wr_addr),
+        .wr_din  (at24_wr_din),
+        .rd_en   (at24_rd_en),
+        .rd_addr (at24_rd_addr),
+        .rd_dout (at24_rd_dout),
+        .rd_valid(at24_rd_valid),
+        .busy    (at24_busy),
+        .done    (at24_done),
+        .err_nack(at24_err_nack)
     );
 
-    // AT24C64 16 位字地址 I2C EEPROM 从机行为模型 (地址 7'h50，先高字节后低字节)
-    reg [ 7:0] mem8 [0:255];
+    // AT24C64 16 位字地址 I2C EEPROM 从机行为模型 (8192 字节，先高字节后低字节)
+    reg [ 7:0] mem_at24 [0:8191];
     reg        sda_slave_at24_low;
     assign sda_at24 = sda_slave_at24_low ? 1'b0 : 1'bz;
 
@@ -93,7 +109,7 @@ module tb_i2c_at24;
                         s1_addr_ok         <= 1'b1;
                         s1_rw              <= s1_rx[0];
                         sda_slave_at24_low <= 1'b1; // ACK
-                        if (s1_rx[0]) s1_tx <= mem8[s1_ptr[7:0]];
+                        if (s1_rx[0]) s1_tx <= mem_at24[s1_ptr[12:0]];
                     end else begin
                         s1_addr_ok         <= 1'b0;
                         sda_slave_at24_low <= 1'b0; // NACK
@@ -106,10 +122,8 @@ module tb_i2c_at24;
                     sda_slave_at24_low <= s1_addr_ok ? 1'b1 : 1'b0;
                 end else begin
                     if (!s1_rw) begin
-                        if (s1_ptr[15:8] == 8'h00) begin
-                            mem8[s1_ptr[7:0]] <= s1_rx;
-                        end
-                        sda_slave_at24_low <= s1_addr_ok ? 1'b1 : 1'b0;
+                        mem_at24[s1_ptr[12:0]] <= s1_rx;
+                        sda_slave_at24_low     <= s1_addr_ok ? 1'b1 : 1'b0;
                     end else begin
                         sda_slave_at24_low <= 1'b0; // 读数据时主机发 ACK/NACK，从机释放
                     end
@@ -285,23 +299,6 @@ module tb_i2c_at24;
     integer err_cnt;
     integer cyc;
 
-    task wait_at24_idle;
-        begin
-            // 先等待 at24 进入非 IDLE 状态，避免与 flag 脉冲当拍提前退出
-            cyc = 0;
-            while ((u_at24_dut.state == 3'd0) && cyc < 100) begin
-                @(posedge clk);
-                cyc = cyc + 1;
-            end
-            cyc = 0;
-            while ((u_at24_dut.state != 3'd0) && cyc < 50000) begin
-                @(posedge clk);
-                cyc = cyc + 1;
-            end
-            repeat (5) @(posedge clk);
-        end
-    endtask
-
     task run_m2_req(
         input [ 6:0] saddr,
         input        rw_i,
@@ -334,76 +331,232 @@ module tb_i2c_at24;
         end
     endtask
 
+    reg       obs_rd_valid;
+    reg       obs_err_nack;
+    reg [7:0] obs_rd_dout;
+
+    task run_at24_ext_wr(
+        input [15:0] waddr,
+        input [ 7:0] wdata
+    );
+        begin
+            @(posedge clk);
+            at24_wr_addr <= waddr;
+            at24_wr_din  <= wdata;
+            at24_wr_en   <= 1'b1;
+            @(posedge clk);
+            at24_wr_en   <= 1'b0;
+            at24_wr_addr <= 16'h0000;
+            at24_wr_din  <= 8'h00;
+
+            cyc = 0;
+            while (!at24_done && cyc < 50000) begin
+                @(posedge clk);
+                cyc = cyc + 1;
+            end
+            if (!at24_done) begin
+                $display("FAIL: at24 ext write timeout @ 0x%04h", waddr);
+                err_cnt = err_cnt + 1;
+            end else begin
+                obs_rd_valid = at24_rd_valid;
+                obs_err_nack = at24_err_nack;
+            end
+
+            while (at24_busy && cyc < 50000) begin
+                @(posedge clk);
+                cyc = cyc + 1;
+            end
+        end
+    endtask
+
+    task run_at24_ext_rd(
+        input [15:0] raddr
+    );
+        begin
+            @(posedge clk);
+            at24_rd_addr <= raddr;
+            at24_rd_en   <= 1'b1;
+            @(posedge clk);
+            at24_rd_en   <= 1'b0;
+            at24_rd_addr <= 16'h0000;
+
+            cyc = 0;
+            while (!at24_done && cyc < 50000) begin
+                @(posedge clk);
+                cyc = cyc + 1;
+            end
+            if (!at24_done) begin
+                $display("FAIL: at24 ext read timeout @ 0x%04h", raddr);
+                err_cnt = err_cnt + 1;
+            end else begin
+                obs_rd_valid = at24_rd_valid;
+                obs_err_nack = at24_err_nack;
+                obs_rd_dout  = at24_rd_dout;
+            end
+
+            while (at24_busy && cyc < 50000) begin
+                @(posedge clk);
+                cyc = cyc + 1;
+            end
+        end
+    endtask
+
     initial begin
         err_cnt            = 0;
         rst_n              = 1'b0;
-        at24_flag          = 1'b0;
+        at24_wr_en         = 1'b0;
+        at24_wr_addr       = 16'h0000;
+        at24_wr_din        = 8'h00;
+        at24_rd_en         = 1'b0;
+        at24_rd_addr       = 16'h0000;
+        obs_rd_valid       = 1'b0;
+        obs_err_nack       = 1'b0;
+        obs_rd_dout        = 8'h00;
         sda_slave_at24_low = 1'b0;
         s1_active          = 1'b0;
         s1_nack_force      = 1'b0;
         s1_ptr             = 16'd0;
-        for (idx = 0; idx < 256; idx = idx + 1) mem8[idx] = 8'h00;
+        for (idx = 0; idx < 8192; idx = idx + 1) mem_at24[idx] = 8'h00;
 
-        m2_start       = 1'b0;
-        m2_slave_addr  = 7'h50;
-        m2_rw          = 1'b0;
-        m2_reg_en      = 1'b0;
-        m2_reg_len     = 1'b0;
-        m2_reg_addr    = 16'd0;
-        m2_wr_data     = 8'd0;
-        sda_m2_low     = 1'b0;
-        scl_m2_stretch = 1'b0;
-        s2_active      = 1'b0;
+        m2_start        = 1'b0;
+        m2_slave_addr   = 7'h50;
+        m2_rw           = 1'b0;
+        m2_reg_en       = 1'b0;
+        m2_reg_len      = 1'b0;
+        m2_reg_addr     = 16'd0;
+        m2_wr_data      = 8'd0;
+        sda_m2_low      = 1'b0;
+        scl_m2_stretch  = 1'b0;
+        s2_active       = 1'b0;
         s2_stretch_done = 1'b0;
-        mem16_val      = 8'h00;
-        mem16_addr     = 16'h0000;
+        mem16_val       = 8'h00;
+        mem16_addr      = 16'h0000;
 
         repeat (5) @(posedge clk);
         rst_n <= 1'b1;
         repeat (5) @(posedge clk);
 
-        // 1) 第一次触发 at24：应向 0x12 写入 0xA6 并回读校验成功点亮 flag_led
-        at24_flag <= 1'b1;
-        @(posedge clk);
-        at24_flag <= 1'b0;
-        wait_at24_idle;
-
-        if (at24_led !== 1'b1 || mem8[8'h12] !== 8'hA6) begin
-            $display("FAIL: at24 round 1 led=%b mem[0x12]=0x%02h", at24_led, mem8[8'h12]);
+        // 1) 外部指定多地址写入与回读校验
+        run_at24_ext_wr(16'h0012, 8'hA6);
+        if (obs_err_nack !== 1'b0 || obs_rd_valid !== 1'b0 || mem_at24[13'h0012] !== 8'hA6) begin
+            $display("FAIL: at24 wr @ 0x0012 nack=%b rd_valid=%b mem=0x%02h",
+                     obs_err_nack, obs_rd_valid, mem_at24[13'h0012]);
             err_cnt = err_cnt + 1;
-        end else begin
-            $display("PASS: at24 round 1 wrote & verified 0xA6 @ 0x12");
         end
 
-        // 2) 注入 NACK：at24 第二次触发 (0x13/0xA7) 应熄灭 flag_led
+        run_at24_ext_wr(16'h125A, 8'h3C);
+        if (obs_err_nack !== 1'b0 || obs_rd_valid !== 1'b0 || mem_at24[13'h125A] !== 8'h3C) begin
+            $display("FAIL: at24 wr @ 0x125A nack=%b rd_valid=%b mem=0x%02h",
+                     obs_err_nack, obs_rd_valid, mem_at24[13'h125A]);
+            err_cnt = err_cnt + 1;
+        end
+
+        run_at24_ext_wr(16'h00F3, 8'h9E);
+        if (obs_err_nack !== 1'b0 || mem_at24[13'h00F3] !== 8'h9E) begin
+            $display("FAIL: at24 wr @ 0x00F3 nack=%b mem=0x%02h",
+                     obs_err_nack, mem_at24[13'h00F3]);
+            err_cnt = err_cnt + 1;
+        end
+
+        run_at24_ext_rd(16'h0012);
+        if (obs_err_nack !== 1'b0 || obs_rd_valid !== 1'b1 || obs_rd_dout !== 8'hA6 || at24_rd_dout !== 8'hA6) begin
+            $display("FAIL: at24 rd @ 0x0012 nack=%b rd_valid=%b dout=0x%02h",
+                     obs_err_nack, obs_rd_valid, obs_rd_dout);
+            err_cnt = err_cnt + 1;
+        end
+
+        run_at24_ext_rd(16'h125A);
+        if (obs_err_nack !== 1'b0 || obs_rd_valid !== 1'b1 || obs_rd_dout !== 8'h3C || at24_rd_dout !== 8'h3C) begin
+            $display("FAIL: at24 rd @ 0x125A nack=%b rd_valid=%b dout=0x%02h",
+                     obs_err_nack, obs_rd_valid, obs_rd_dout);
+            err_cnt = err_cnt + 1;
+        end
+
+        run_at24_ext_rd(16'h00F3);
+        if (obs_err_nack !== 1'b0 || obs_rd_valid !== 1'b1 || obs_rd_dout !== 8'h9E || at24_rd_dout !== 8'h9E) begin
+            $display("FAIL: at24 rd @ 0x00F3 nack=%b rd_valid=%b dout=0x%02h",
+                     obs_err_nack, obs_rd_valid, obs_rd_dout);
+            err_cnt = err_cnt + 1;
+        end else begin
+            $display("PASS: at24 external multi-address write/read verified");
+        end
+
+        // 2) 同一地址覆写并回读验证
+        run_at24_ext_wr(16'h125A, 8'h71);
+        run_at24_ext_rd(16'h125A);
+        if (obs_err_nack !== 1'b0 || obs_rd_valid !== 1'b1 || obs_rd_dout !== 8'h71) begin
+            $display("FAIL: at24 overwrite @ 0x125A expected 0x71, got 0x%02h", obs_rd_dout);
+            err_cnt = err_cnt + 1;
+        end else begin
+            $display("PASS: at24 overwrite @ 0x125A verified (0x71)");
+        end
+
+        // 3) 读写同时触发优先级 (wr_en 优先于 rd_en) 与 busy 期间忽略新请求
+        @(posedge clk);
+        at24_wr_addr <= 16'h0208;
+        at24_wr_din  <= 8'h55;
+        at24_rd_addr <= 16'h0012;
+        at24_wr_en   <= 1'b1;
+        at24_rd_en   <= 1'b1;
+        @(posedge clk);
+        at24_wr_en   <= 1'b0;
+        at24_rd_en   <= 1'b0;
+        @(posedge clk);
+        // 忙期间再拉一次写请求，不应覆盖 16'h0208 正在进行的操作
+        at24_wr_addr <= 16'h0300;
+        at24_wr_din  <= 8'hEE;
+        at24_wr_en   <= 1'b1;
+        @(posedge clk);
+        at24_wr_en   <= 1'b0;
+
+        cyc = 0;
+        while (!at24_done && cyc < 50000) begin
+            @(posedge clk);
+            cyc = cyc + 1;
+        end
+        while (at24_busy && cyc < 50000) begin
+            @(posedge clk);
+            cyc = cyc + 1;
+        end
+        run_at24_ext_rd(16'h0208);
+        if (obs_err_nack !== 1'b0 || obs_rd_valid !== 1'b1 || obs_rd_dout !== 8'h55 || mem_at24[13'h0300] !== 8'h00) begin
+            $display("FAIL: at24 priority/busy check dout=0x%02h mem[0x0300]=0x%02h",
+                     obs_rd_dout, mem_at24[13'h0300]);
+            err_cnt = err_cnt + 1;
+        end else begin
+            $display("PASS: at24 concurrent priority & busy ignore verified (0x55 @ 0x0208)");
+        end
+
+        // 4) 外部写/读注入 NACK：done 正常返回且 err_nack=1，不写坏从机、rd_valid=0 且保持 rd_dout
         s1_nack_force <= 1'b1;
-        at24_flag <= 1'b1;
-        @(posedge clk);
-        at24_flag <= 1'b0;
-        wait_at24_idle;
-
-        if (at24_led !== 1'b0) begin
-            $display("FAIL: at24 NACK expected flag_led=0, got %b", at24_led);
+        run_at24_ext_wr(16'h0300, 8'hCC);
+        if (obs_err_nack !== 1'b1 || obs_rd_valid !== 1'b0 || mem_at24[13'h0300] !== 8'h00) begin
+            $display("FAIL: at24 ext write NACK nack=%b rd_valid=%b mem=0x%02h",
+                     obs_err_nack, obs_rd_valid, mem_at24[13'h0300]);
             err_cnt = err_cnt + 1;
-        end else begin
-            $display("PASS: at24 NACK properly cleared flag_led");
         end
 
-        // 3) 恢复 ACK，第三次触发 at24：向 0x14 写入 0xA8 并回读校验通过
+        run_at24_ext_rd(16'h125A);
         s1_nack_force <= 1'b0;
-        at24_flag <= 1'b1;
-        @(posedge clk);
-        at24_flag <= 1'b0;
-        wait_at24_idle;
-
-        if (at24_led !== 1'b1 || mem8[8'h14] !== 8'hA8) begin
-            $display("FAIL: at24 round 3 led=%b mem[0x14]=0x%02h", at24_led, mem8[8'h14]);
+        if (obs_err_nack !== 1'b1 || obs_rd_valid !== 1'b0 || at24_rd_dout !== 8'h55) begin
+            $display("FAIL: at24 ext read NACK nack=%b rd_valid=%b rd_dout=0x%02h",
+                     obs_err_nack, obs_rd_valid, at24_rd_dout);
             err_cnt = err_cnt + 1;
         end else begin
-            $display("PASS: at24 round 3 wrote & verified 0xA8 @ 0x14");
+            $display("PASS: at24 ext write/read NACK flagged without corrupting memory or rd_dout");
         end
 
-        // 4) 16 位地址写 + 从机时钟延展 + 16 位随机读验证
+        // 5) NACK 恢复后再次正常读出验证 err_nack 清零
+        run_at24_ext_rd(16'h00F3);
+        if (obs_err_nack !== 1'b0 || obs_rd_valid !== 1'b1 || obs_rd_dout !== 8'h9E) begin
+            $display("FAIL: at24 recovery read after NACK nack=%b rd_valid=%b dout=0x%02h",
+                     obs_err_nack, obs_rd_valid, obs_rd_dout);
+            err_cnt = err_cnt + 1;
+        end else begin
+            $display("PASS: at24 recovery read after NACK passed (0x9E @ 0x00F3)");
+        end
+
+        // 6) 16 位地址写 + 从机时钟延展 + 16 位随机读验证
         fork
             begin
                 run_m2_req(7'h50, 1'b0, 1'b1, 1'b1, 16'h1234, 8'h5C);

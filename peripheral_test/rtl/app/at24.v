@@ -2,11 +2,10 @@
 
 // ==============================================================================
 // 模块名称 : at24
-// 模块功能 : AT24 系列 EEPROM 读写自检应用 (迁移自 zynq_test 并优化)
-//   1. 检测到 flag 上升沿后，递增地址与数据并写入 EEPROM
-//   2. 等待内部写周期 (WR_DELAY_MS，复用 common/counter_mod_n 实现精确延时)
-//   3. 随后发起随机读回读同一地址数据并比对，一致则点亮 flag_led
-//   4. 移除 Vivado 专属 ILA IP，参数化 CLK_FREQ/I2C_FREQ/WR_DELAY_MS/ADDR_16BIT
+// 模块功能 : AT24 系列 EEPROM 纯外部接口读写控制器
+//   1. 写通道：wr_en 上升沿锁存 wr_addr/wr_din -> I2C 字节写 -> 等待 WR_DELAY_MS -> done 脉冲
+//   2. 读通道：rd_en 上升沿锁存 rd_addr -> I2C 随机读 -> done 与 rd_valid 脉冲并输出 rd_dout
+//   3. 写地址、写数据与读地址全部由外部传入，读出数据通过 rd_dout 输出
 // ==============================================================================
 
 module at24 #(
@@ -16,17 +15,27 @@ module at24 #(
     parameter [ 6:0]  SLAVE_ADDR  = 7'h50,      // AT24C64 7 位从机地址 (1010_A2A1A0, 默认全接地 0x50)
     parameter         ADDR_16BIT  = 1'b1        // 0: 8 位字地址 (AT24C02), 1: 16 位字地址 (AT24C64)
 ) (
-    input  wire clk,
-    input  wire rst_n,
-    inout  wire scl,
-    inout  wire sda,
-    input  wire flag,
+    input  wire        clk,
+    input  wire        rst_n,
+    inout  wire        scl,
+    inout  wire        sda,
 
-    output reg  flag_led
+    // 外部写通道 (上升沿或单拍脉冲触发)
+    input  wire        wr_en,
+    input  wire [15:0] wr_addr,
+    input  wire [ 7:0] wr_din,
+
+    // 外部读通道 (上升沿或单拍脉冲触发)
+    input  wire        rd_en,
+    input  wire [15:0] rd_addr,
+    output reg  [ 7:0] rd_dout,
+    output reg         rd_valid,
+
+    // 状态反馈
+    output wire        busy,
+    output reg         done,
+    output reg         err_nack
 );
-
-    localparam [15:0] INIT_ADDR = 16'h0011;
-    localparam [ 7:0] INIT_DATA = 8'hA5;
 
     // -------------------------------------------------------------------------
     // 1. I2C 主机控制器例化
@@ -36,10 +45,10 @@ module at24 #(
     reg         reg_addr_en;
     reg  [15:0] reg_addr;
     reg  [ 7:0] wr_data;
-    wire        busy;
-    wire        done;
-    wire        nack;
-    wire [ 7:0] rd_data;
+    wire        i2c_busy;
+    wire        i2c_done;
+    wire        i2c_nack;
+    wire [ 7:0] i2c_rd_data;
 
     i2c_master #(
         .CLK_FREQ(CLK_FREQ),
@@ -56,26 +65,30 @@ module at24 #(
         .reg_addr_len(ADDR_16BIT),
         .reg_addr    (reg_addr),
         .wr_data     (wr_data),
-        .busy        (busy),
-        .done        (done),
-        .nack        (nack),
-        .rd_data     (rd_data)
+        .busy        (i2c_busy),
+        .done        (i2c_done),
+        .nack        (i2c_nack),
+        .rd_data     (i2c_rd_data)
     );
 
     // -------------------------------------------------------------------------
-    // 2. 触发信号上升沿检测
+    // 2. 外部写/读使能上升沿检测 (兼容单拍脉冲与电平信号)
     // -------------------------------------------------------------------------
-    reg flag_d;
+    reg wr_en_d;
+    reg rd_en_d;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            flag_d <= 1'b0;
+            wr_en_d <= 1'b0;
+            rd_en_d <= 1'b0;
         end else begin
-            flag_d <= flag;
+            wr_en_d <= wr_en;
+            rd_en_d <= rd_en;
         end
     end
 
-    wire flag_pos = flag && !flag_d;
+    wire wr_en_pos = wr_en && !wr_en_d;
+    wire rd_en_pos = rd_en && !rd_en_d;
 
     // -------------------------------------------------------------------------
     // 3. 状态机与写等待计时器 (复用 common/counter_mod_n)
@@ -90,6 +103,8 @@ module at24 #(
 
     reg [2:0] state;
     reg [2:0] next_state;
+
+    assign busy = (state != S_IDLE) || i2c_busy;
 
     localparam integer RAW_DELAY_CYCLES = (CLK_FREQ / 1000) * WR_DELAY_MS;
     localparam integer WR_DELAY_CYCLES  = (RAW_DELAY_CYCLES < 1) ? 1 : RAW_DELAY_CYCLES;
@@ -123,8 +138,12 @@ module at24 #(
         next_state = state;
         case (state)
             S_IDLE: begin
-                if (flag_pos && !busy) begin
-                    next_state = S_WR_REQ;
+                if (!i2c_busy) begin
+                    if (wr_en_pos) begin
+                        next_state = S_WR_REQ;
+                    end else if (rd_en_pos) begin
+                        next_state = S_RD_REQ;
+                    end
                 end
             end
 
@@ -133,14 +152,14 @@ module at24 #(
             end
 
             S_WR_WAIT: begin
-                if (done) begin
-                    next_state = nack ? S_IDLE : S_WR_DELAY;
+                if (i2c_done) begin
+                    next_state = i2c_nack ? S_DONE : S_WR_DELAY;
                 end
             end
 
             S_WR_DELAY: begin
-                if (delay_done && !busy) begin
-                    next_state = S_RD_REQ;
+                if (delay_done && !i2c_busy) begin
+                    next_state = S_DONE;
                 end
             end
 
@@ -149,8 +168,8 @@ module at24 #(
             end
 
             S_RD_WAIT: begin
-                if (done) begin
-                    next_state = nack ? S_IDLE : S_DONE;
+                if (i2c_done) begin
+                    next_state = S_DONE;
                 end
             end
 
@@ -169,35 +188,40 @@ module at24 #(
             start       <= 1'b0;
             rw          <= 1'b0;
             reg_addr_en <= 1'b0;
-            reg_addr    <= INIT_ADDR;
-            wr_data     <= INIT_DATA;
-            flag_led    <= 1'b0;
+            reg_addr    <= 16'h0000;
+            wr_data     <= 8'h00;
+            rd_dout     <= 8'h00;
+            rd_valid    <= 1'b0;
+            done        <= 1'b0;
+            err_nack    <= 1'b0;
         end else begin
-            start <= 1'b0;
+            start    <= 1'b0;
+            rd_valid <= 1'b0;
+            done     <= 1'b0;
 
-            case (next_state)
-                S_WR_REQ: begin
-                    flag_led    <= 1'b0;
+            if ((state == S_IDLE) && !i2c_busy) begin
+                if (wr_en_pos) begin
                     rw          <= 1'b0;
                     reg_addr_en <= 1'b1;
-                    reg_addr    <= reg_addr + 16'h0001;
-                    wr_data     <= wr_data + 8'h01;
+                    reg_addr    <= wr_addr;
+                    wr_data     <= wr_din;
                     start       <= 1'b1;
-                end
-
-                S_RD_REQ: begin
+                    err_nack    <= 1'b0;
+                end else if (rd_en_pos) begin
                     rw          <= 1'b1;
                     reg_addr_en <= 1'b1;
+                    reg_addr    <= rd_addr;
                     start       <= 1'b1;
+                    err_nack    <= 1'b0;
                 end
-
-                S_DONE: begin
-                    flag_led <= (rd_data == wr_data);
+            end else if (next_state == S_DONE) begin
+                done     <= 1'b1;
+                err_nack <= (state == S_WR_DELAY) ? 1'b0 : i2c_nack;
+                if (rw && !i2c_nack) begin
+                    rd_dout  <= i2c_rd_data;
+                    rd_valid <= 1'b1;
                 end
-
-                default: begin
-                end
-            endcase
+            end
         end
     end
 

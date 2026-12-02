@@ -3,7 +3,7 @@ SDRAM 缓存与 Flash 固化回读测试脚本
 --------------------------------------------------------------------------------
 功能说明：
 1. 向 FPGA 串口发送数据帧（类型 0x01）：
-   [55 55 55] + [01] + [长度高] + [长度低] + [子命令(1B)] + [Flash地址(3B)] + [数据载荷(NB)] + [校验和]
+   [55 55] + [01] + [长度高] + [长度低] + [子命令(1B)] + [Flash地址(3B)] + [数据载荷(NB)] + [校验和]
 2. FPGA 内部行为：
    - 接收数据流实时存入 SDRAM（经由 sdram_test_self 读写分离模块）
    - 帧尾校验通过后，自动擦除 Flash 扇区并将 SDRAM 中的数据写入 Flash
@@ -39,7 +39,7 @@ def build_frame(packet_type: int, subcmd: int, flash_addr: int, data_payload: by
     if force_bad_checksum:
         checksum = (checksum + 1) & 0xFF  # 注入错误校验和
 
-    return bytes([0x55, 0x55, 0x55]) + body + bytes([checksum])
+    return bytes([0x55, 0x55]) + body + bytes([checksum])
 
 
 def hex_str(data: bytes) -> str:

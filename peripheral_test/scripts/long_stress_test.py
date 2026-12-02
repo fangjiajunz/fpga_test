@@ -33,7 +33,7 @@ def build_frame(packet_type: int, payload: bytes) -> bytes:
 
     body = bytes([packet_type, len_h, len_l]) + payload
     checksum = sum(body) & 0xFF
-    return bytes([0x55, 0x55, 0x55]) + body + bytes([checksum])
+    return bytes([0x55, 0x55]) + body + bytes([checksum])
 
 
 def format_time(seconds: float) -> str:

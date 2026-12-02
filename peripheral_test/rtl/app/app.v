@@ -388,9 +388,77 @@ module app #(
     );
 
     // ================================================================
-    // 9. AT24C64 EEPROM I2C 读写自检 (由 key[0] 消抖脉冲触发)
+    // 9. AT24C64 EEPROM I2C 读写驱动与 key[0] 自检编排
     // ================================================================
-    wire iic_led_flag;
+    localparam [15:0] IIC_TEST_INIT_ADDR = 16'h0011;
+    localparam [ 7:0] IIC_TEST_INIT_DATA = 8'hA5;
+    localparam [ 1:0] IIC_TEST_IDLE      = 2'd0,
+                      IIC_TEST_WR_WAIT   = 2'd1,
+                      IIC_TEST_RD_WAIT   = 2'd2;
+
+    reg  [ 1:0] iic_test_state;
+    reg  [15:0] iic_wr_addr;
+    reg  [ 7:0] iic_wr_din;
+    reg         iic_wr_en;
+    reg  [15:0] iic_rd_addr;
+    reg         iic_rd_en;
+    reg         iic_led_flag;
+
+    wire [ 7:0] iic_rd_dout;
+    wire        iic_rd_valid;
+    wire        iic_busy;
+    wire        iic_done;
+    wire        iic_err_nack;
+
+    always @(posedge sys_clk or negedge rst_n_sys) begin
+        if (!rst_n_sys) begin
+            iic_test_state <= IIC_TEST_IDLE;
+            iic_wr_addr    <= IIC_TEST_INIT_ADDR;
+            iic_wr_din     <= IIC_TEST_INIT_DATA;
+            iic_wr_en      <= 1'b0;
+            iic_rd_addr    <= IIC_TEST_INIT_ADDR;
+            iic_rd_en      <= 1'b0;
+            iic_led_flag   <= 1'b0;
+        end else begin
+            iic_wr_en <= 1'b0;
+            iic_rd_en <= 1'b0;
+
+            case (iic_test_state)
+                IIC_TEST_IDLE: begin
+                    if (btn_edge_0 && !iic_busy) begin
+                        iic_led_flag   <= 1'b0;
+                        iic_wr_addr    <= iic_wr_addr + 16'h0001;
+                        iic_wr_din     <= iic_wr_din + 8'h01;
+                        iic_rd_addr    <= iic_wr_addr + 16'h0001;
+                        iic_wr_en      <= 1'b1;
+                        iic_test_state <= IIC_TEST_WR_WAIT;
+                    end
+                end
+
+                IIC_TEST_WR_WAIT: begin
+                    if (iic_done) begin
+                        if (iic_err_nack) begin
+                            iic_test_state <= IIC_TEST_IDLE;
+                        end else begin
+                            iic_rd_en      <= 1'b1;
+                            iic_test_state <= IIC_TEST_RD_WAIT;
+                        end
+                    end
+                end
+
+                IIC_TEST_RD_WAIT: begin
+                    if (iic_done) begin
+                        iic_led_flag   <= (!iic_err_nack) && iic_rd_valid && (iic_rd_dout == iic_wr_din);
+                        iic_test_state <= IIC_TEST_IDLE;
+                    end
+                end
+
+                default: begin
+                    iic_test_state <= IIC_TEST_IDLE;
+                end
+            endcase
+        end
+    end
 
     at24 #(
         .CLK_FREQ   (CLK_FREQ),
@@ -403,8 +471,16 @@ module app #(
         .rst_n   (rst_n_sys),
         .scl     (iic_scl),
         .sda     (iic_sda),
-        .flag    (btn_edge_0),
-        .flag_led(iic_led_flag)
+        .wr_en   (iic_wr_en),
+        .wr_addr (iic_wr_addr),
+        .wr_din  (iic_wr_din),
+        .rd_en   (iic_rd_en),
+        .rd_addr (iic_rd_addr),
+        .rd_dout (iic_rd_dout),
+        .rd_valid(iic_rd_valid),
+        .busy    (iic_busy),
+        .done    (iic_done),
+        .err_nack(iic_err_nack)
     );
 
     // ================================================================
