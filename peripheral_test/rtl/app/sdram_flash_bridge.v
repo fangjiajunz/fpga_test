@@ -28,7 +28,7 @@ module sdram_flash_bridge (
     input wire        packet_error,    // 校验错误脉冲
 
     // =========================================================================
-    // 2. SDRAM 用户读写通道 (直连 sdram_test_self)
+    // 2. SDRAM 用户读写通道 (直连 sdram_fifo_ctrl)
     // =========================================================================
     // 写通道 (用户时钟域 50MHz)
     output reg         sdram_wr_en,

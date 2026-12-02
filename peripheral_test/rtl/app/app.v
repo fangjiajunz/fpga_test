@@ -5,7 +5,7 @@
 // 模块功能 : 应用业务编排核心 (Application Core)
 //   1. 接收 top.v 提供的干净同步时钟与同步释放复位
 //   2. 串口接收上位机数据，通过 decode 解码并由 sdram_flash_bridge 写入 SDRAM
-//   3. 采用 sdram_test_self 实现 SDRAM 读写分离 (双异步 FIFO 隔离)
+//   3. 采用 sdram_fifo_ctrl 实现 SDRAM 读写分离 (双异步 FIFO 隔离)
 //   4. 校验通过 (check_ok) 后，自动触发将 SDRAM 中的数据读取并写入 Flash (W25Q16)
 //   5. 按键 key[1] 触发时，直接从 Flash 读取数据并通过串口 TX 发送回上位机
 // ==============================================================================
@@ -231,7 +231,7 @@ module app #(
     );
 
     // ================================================================
-    // 6. SDRAM 读写分离抽象层 (sdram_test_self)
+    // 6. SDRAM 读写分离抽象层 (sdram_fifo_ctrl)
     //    双异步 FIFO 实现用户时钟域 (50MHz) 与 SDRAM 控制器 (100MHz) 解耦
     // ================================================================
     wire        sdram_user_wr_en;
@@ -244,15 +244,14 @@ module app #(
     wire        sdram_user_rd_empty;
     wire [ 8:0] sdram_user_rd_usedw;
 
-    sdram_test_self #(
+    sdram_fifo_ctrl #(
         .DATA_WIDTH(16),
         .FIFO_DEPTH(512),
         .ADDR_WIDTH(9),
         .BURST_LEN (4),
         .BASE_ADDR (24'h000000),
         .MAX_ADDR  (24'h3FFFFF)
-    ) u_sdram_test_self (
-        .clk  (clk_100m),
+    ) u_sdram_fifo_ctrl (
         .rst_n(rst_n_100m),
 
         // 用户写通道 (50MHz sys_clk)
@@ -270,6 +269,7 @@ module app #(
         .user_rd_usedw(sdram_user_rd_usedw),
 
         // 直连底层 sdram_top 控制器
+        .sdram_clk      (clk_100m),
         .sdram_init_done(sdram_init_done),
         .sdram_rw_busy  (sdram_rw_busy),
         .sdram_rw_done  (sdram_rw_done),

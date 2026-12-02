@@ -5,7 +5,7 @@ SDRAM 缓存与 Flash 固化回读测试脚本
 1. 向 FPGA 串口发送数据帧（类型 0x01）：
    [55 55] + [01] + [长度高] + [长度低] + [子命令(1B)] + [Flash地址(3B)] + [数据载荷(NB)] + [校验和]
 2. FPGA 内部行为：
-   - 接收数据流实时存入 SDRAM（经由 sdram_test_self 读写分离模块）
+   - 接收数据流实时存入 SDRAM（经由 sdram_fifo_ctrl 读写分离模块）
    - 帧尾校验通过后，自动擦除 Flash 扇区并将 SDRAM 中的数据写入 Flash
 3. 按下板载 key[1] 或通过本脚本监听：
    - FPGA 读出 Flash 中的数据并由串口回传 4 字节
@@ -80,7 +80,7 @@ def main():
     ser.write(frame)
 
     print("\n[步骤 2] 数据已送入 FPGA！")
-    print("  - 数据已通过 sdram_test_self 写入 SDRAM 缓存")
+    print("  - 数据已通过 sdram_fifo_ctrl 写入 SDRAM 缓存")
     print("  - 校验通过后，FPGA 正在自动擦除并编程写入 Flash...")
     print("  - 请观察板载 LED[2] 是否点亮（表示 Flash 转存写入成功）")
 

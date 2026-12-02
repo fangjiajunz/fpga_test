@@ -7,11 +7,12 @@
 - `peripheral_test/prj/`：Quartus 工程文件（`peripheral_test.qpf`、`peripheral_test.qsf`、`system.sdc`）与 IP（`ipcore/fifo_ip`、`ipcore/rom`）。
 - `peripheral_test/rtl/`：按分层与外设收敛组织的 RTL。
   - `top.v`：板级芯片外壳顶层，只做物理引脚连接、时钟/复位基础设施（`pll_100m`、`rst_sync`）与 `u_app` 例化。
-  - `app/`：应用业务编排与逻辑，`app.v`（应用核顶层）、`at24.v`、`uart_app.v`、`uart_echo_app.v`、`led_ctrl_app.v`。
+  - `app/`：应用业务编排与逻辑，`app.v`（应用核顶层）、`uart_at.v`、`uart_app.v`、`uart_echo_app.v`、`led_ctrl_app.v`、`sdram_flash_bridge.v`、`uart_tx_arbiter.v`。
   - `common/`：跨模块通用基础组件，`rst_sync.v`、`counter_mod_n.v`、`async_fifo_wrapper.v`、`ax_debounce.v`、`tick_gen.v`、`timer.v`、`sync_fifo.v`。
   - `protocol/`：通信协议解析，`decode.v`。
-  - `periph/`：板载外设驱动与控制器，含 `uart/`、`spi/`、`i2c/`、`display/`、`flash/`、`lcd/`、`sdram/`、`atm/`。
-  - `test/`：自检、桥接与测试用模块，如 `sdram_flash_bridge.v`、`sdram_test_self.v`、`flash_test_app.v`、`fifo_test.v`。
+  - `bus/`：通用通信总线与接口控制器，含 `uart/`、`spi/`、`i2c/`（不绑定具体外部芯片）。
+  - `drv/`：外部芯片与板载器件驱动，含 `at24/`、`w25q16/`、`sdram/`、`lcd/`、`seg_led/`。
+  - `test/`：自检与演示测试用模块，如 `flash_test_app.v`、`sdram_test_app.v`、`sdram_report_app.v`、`fifo_test.v`、`lcd_colorbar.v`、`lcd_display.v`。
 - `peripheral_test/sim/`：测试平台，`tb_top_uart_tx.v`、`tb_temp.v`。
 - `peripheral_test/tools/`：编译、下载、固化、清理、建工程脚本。
 - `peripheral_test/doc/`：开发板 IO 引脚分配表等硬件资料。
