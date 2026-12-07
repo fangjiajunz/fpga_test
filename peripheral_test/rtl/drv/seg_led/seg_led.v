@@ -16,6 +16,7 @@ module seg_led #(
     input  wire        clk,       // 时钟信号
     input  wire        rst_n,     // 异步复位信号（低电平有效）
     input  wire [23:0] disp_data, // 6 位 BCD 显示数据 (disp_data[23:20] 为最高位)
+    input  wire [ 5:0] dp_en,     // 小数点使能 (高有效，dp_en[5] 对应最高位，dp_en[0] 对应最低位)
 
     output reg  [ 5:0] seg_sel,   // 数码管位选 (低电平有效)
     output reg  [ 7:0] seg_led    // 数码管段选 (低电平有效)
@@ -80,13 +81,15 @@ module seg_led #(
         endcase
     end
 
+    wire       current_dp  = dp_en[scan_idx] && (current_num != 4'hF);
+
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             seg_sel <= 6'b11_1111;  // 复位时不选通任何位数码管
             seg_led <= 8'b1111_1111;  // 复位时全灭
         end else begin
             seg_sel <= ~(6'b00_0001 << scan_idx);
-            seg_led <= seg_led_next;
+            seg_led <= {~current_dp, seg_led_next[6:0]};
         end
     end
 

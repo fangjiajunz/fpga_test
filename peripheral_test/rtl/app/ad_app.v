@@ -164,6 +164,7 @@ module ad_app #(
         .clk      (sys_clk),
         .rst_n    (rst_n),
         .disp_data(disp_data),
+        .dp_en    (6'b00_0000),
         .seg_sel  (seg_sel),
         .seg_led  (seg_led)
     );

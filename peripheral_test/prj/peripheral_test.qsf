@@ -38,7 +38,7 @@
 
 set_global_assignment -name DEVICE EP4CE10F17C8
 set_global_assignment -name FAMILY "Cyclone IV E"
-set_global_assignment -name TOP_LEVEL_ENTITY uart_at
+set_global_assignment -name TOP_LEVEL_ENTITY app_time
 set_global_assignment -name ORIGINAL_QUARTUS_VERSION 18.1.0
 set_global_assignment -name PROJECT_CREATION_TIME_DATE "16:07:18  MAY 04, 2026"
 set_global_assignment -name LAST_QUARTUS_VERSION "18.1.0 Standard Edition"
@@ -312,6 +312,8 @@ set_global_assignment -name EDA_TIME_SCALE "1 ps" -section_id eda_simulation
 set_global_assignment -name EDA_OUTPUT_DATA_FORMAT "VERILOG HDL" -section_id eda_simulation
 
 set_global_assignment -name SEARCH_PATH ../rtl/drv/sdram
+set_global_assignment -name VERILOG_FILE ../rtl/drv/PCF8563/PCF8563.v
+set_global_assignment -name VERILOG_FILE ../rtl/app/app_time.v
 set_global_assignment -name VERILOG_FILE ../rtl/drv/PCF8591/PCF8591.v
 set_global_assignment -name VERILOG_FILE ../rtl/app/ad_app.v
 set_global_assignment -name VERILOG_FILE ../rtl/app/uart_at.v
