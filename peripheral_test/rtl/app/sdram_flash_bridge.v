@@ -5,9 +5,9 @@
 // 模块功能 : 串口 - SDRAM - Flash 业务调度与转存中枢
 //   1. 本地预提交缓冲 (Local Pre-commit Buffer): 
 //      串口接收流先在本地拼字暂存，若校验错误或中止则直接丢弃，彻底杜绝脏数据污染 SDRAM
-//   2. 校验成功 (flash_check_ok) 后，以 50MHz 时钟极速将真实数据与突发对齐补齐字打入 SDRAM
+//   2. 校验成功 (flash_check_ok) 后，以 50MHz 时钟极速将有效数据及包尾标志打入 SDRAM
 //   3. 自动触发 Flash 扇区擦除并从 SDRAM 读通道读出数据，拼成 32-bit 写入 Flash
-//   4. 写入完成后清空 SDRAM 读 FIFO 剩余补齐字，并从 Flash 回读数据通过串口 TX 自动发送回上位机
+//   4. 写入完成后从 Flash 回读数据通过串口 TX 自动发送回上位机
 //   5. 支持按键触发 (btn_read_trig) 手动读取 Flash 回传
 //   6. 内置硬件看门狗自愈机制 (100ms 超时自动发送 4 字节诊断包并复位至 IDLE)
 // ==============================================================================
@@ -28,19 +28,22 @@ module sdram_flash_bridge (
     input wire        packet_error,    // 校验错误脉冲
 
     // =========================================================================
-    // 2. SDRAM 用户读写通道 (直连 sdram_fifo_ctrl)
+    // 2. SDRAM 用户读写通道 (直连 sdram_fifo_top)
     // =========================================================================
     // 写通道 (用户时钟域 50MHz)
-    output reg         sdram_wr_en,
-    output reg  [15:0] sdram_wr_data,
+    output reg         sdram_abort,  // 超时丢弃未完成包
+    output wire        sdram_wr_en,
+    output wire [15:0] sdram_wr_data,
+    output wire        sdram_wr_last,
+    output wire [ 1:0] sdram_wr_keep,
     input  wire        sdram_wr_full,
-    input  wire [ 8:0] sdram_wr_usedw,
 
-    // 读通道 (用户时钟域 50MHz)
-    output reg         sdram_rd_en,
+    // 读通道 (show-ahead)
+    output wire        sdram_rd_en,
     input  wire [15:0] sdram_rd_data,
+    input  wire        sdram_rd_last,
+    input  wire [ 1:0] sdram_rd_keep,
     input  wire        sdram_rd_empty,
-    input  wire [ 8:0] sdram_rd_usedw,
 
     // =========================================================================
     // 3. Flash 用户读写业务通道 (直连 flash_top)
@@ -88,15 +91,11 @@ module sdram_flash_bridge (
     reg [7:0] local_wr_words;
     reg       wr_byte_sel;
     reg [7:0] wr_byte_buf;
-    reg [7:0] actual_words;
-    reg [7:0] target_burst_words;
     reg [7:0] feed_idx;
-
-    // 组合逻辑计算实际有效字数与对齐 BURST_LEN(4) 后的突发总字数
-    wire [7:0] comb_actual_words = wr_byte_sel ? (local_wr_words + 8'd1) : local_wr_words;
-    wire [7:0] comb_target_burst = (comb_actual_words == 8'd0) ? 8'd0 :
-                                   ((comb_actual_words[1:0] == 2'b00) ? comb_actual_words :
-                                    {comb_actual_words[7:2] + 1'b1, 2'b00});
+    reg [8:0] packet_bytes;
+    reg       flash_word_last;
+    reg       accepting;
+    wire [8:0] received_bytes = {local_wr_words, wr_byte_sel};
 
     // =========================================================================
     // 2. 状态机编码定义
@@ -106,12 +105,9 @@ module sdram_flash_bridge (
     localparam [4:0] S_FLASH_ERASE     = 5'd2;
     localparam [4:0] S_FLASH_ERASE_W   = 5'd3;
     localparam [4:0] S_SDRAM_RD_0      = 5'd4;
-    localparam [4:0] S_SDRAM_RD_W0     = 5'd5;
     localparam [4:0] S_SDRAM_RD_1      = 5'd6;
-    localparam [4:0] S_SDRAM_RD_W1     = 5'd7;
     localparam [4:0] S_FLASH_WRITE     = 5'd8;
     localparam [4:0] S_FLASH_WRITE_W   = 5'd9;
-    localparam [4:0] S_DRAIN_FIFO      = 5'd10;
     localparam [4:0] S_FLASH_READ_TRIG = 5'd11;
     localparam [4:0] S_FLASH_READ_W    = 5'd12;
     localparam [4:0] S_TX_BYTE_0       = 5'd13;
@@ -127,84 +123,80 @@ module sdram_flash_bridge (
     reg [ 4:0] timeout_state;
     reg [23:0] cur_flash_addr;
     reg [23:0] last_flash_addr;
-    reg [16:0] remain_bytes;
     reg [31:0] flash_wdata_buf;
     reg [31:0] flash_rdata_buf;
-    reg [ 3:0] drain_cnt;
     reg [23:0] watchdog_cnt;
     localparam [23:0] WATCHDOG_MAX = 24'd5_000_000; // 100ms @ 50MHz
 
     // =========================================================================
-    // 3. 串口流接收与本地缓冲区写入管理
-    // =========================================================================
+    // 3. 校验前暂存字节。奇数尾字的低字节无效，由 FIFO 封装统一处理。
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            local_wr_words     <= 8'd0;
-            wr_byte_sel        <= 1'b0;
-            wr_byte_buf        <= 8'd0;
-            actual_words       <= 8'd0;
-            target_burst_words <= 8'd0;
-        end else begin
+            local_wr_words <= 0;
+            wr_byte_sel    <= 0;
+            wr_byte_buf    <= 0;
+            accepting      <= 0;
+        end else if (state == S_IDLE) begin
             if (flash_start || packet_error) begin
-                local_wr_words <= 8'd0;
-                wr_byte_sel    <= 1'b0;
-                actual_words   <= 8'd0;
-            end else if (flash_wr_en) begin
+                accepting      <= flash_start && !packet_error;
+                local_wr_words <= 0;
+                wr_byte_sel    <= 0;
+            end else if (flash_check_ok) begin
+                accepting <= 0;
+            end else if (accepting && flash_wr_en && local_wr_words < LOCAL_BUF_DEPTH) begin
                 if (!wr_byte_sel) begin
                     wr_byte_buf <= flash_data;
-                    wr_byte_sel <= 1'b1;
                 end else begin
-                    local_buf[local_wr_words] <= {wr_byte_buf, flash_data};
-                    local_wr_words            <= local_wr_words + 1'b1;
-                    wr_byte_sel               <= 1'b0;
+                    local_buf[local_wr_words[6:0]] <= {wr_byte_buf, flash_data};
+                    local_wr_words <= local_wr_words + 1'b1;
                 end
-            end else if (flash_check_ok && (state == S_IDLE)) begin
-                if (wr_byte_sel) begin
-                    // 奇数个字节时，补齐 0x00 存入最后一个字
-                    local_buf[local_wr_words] <= {wr_byte_buf, 8'h00};
-                    wr_byte_sel               <= 1'b0;
-                end
-                actual_words       <= comb_actual_words;
-                target_burst_words <= comb_target_burst;
+                wr_byte_sel <= !wr_byte_sel;
             end
         end
     end
 
+    assign sdram_wr_en   = state == S_SDRAM_FEED && !sdram_wr_full;
+    assign sdram_wr_last = {feed_idx, 1'b0} + 9'd2 >= packet_bytes;
+    assign sdram_wr_keep = sdram_wr_last && packet_bytes[0] ? 2'b10 : 2'b11;
+    assign sdram_wr_data = sdram_wr_keep == 2'b10 ? {wr_byte_buf, 8'h00} :
+                           local_buf[feed_idx[6:0]];
+    assign sdram_rd_en   = (state == S_SDRAM_RD_0 || state == S_SDRAM_RD_1) && !sdram_rd_empty;
+
     // =========================================================================
+    // Flash 只接受完整 32 位写，按有效字节掩码构造最后一个半字。
+    wire [15:0] flash_half = {sdram_rd_data[15:8], sdram_rd_keep[0] ? sdram_rd_data[7:0] : 8'd0};
+
     // 4. 业务调度主状态机
     // =========================================================================
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             state           <= S_IDLE;
             timeout_state   <= S_IDLE;
+            sdram_abort     <= 0;
             feed_idx        <= 8'd0;
-            sdram_wr_en     <= 1'b0;
-            sdram_wr_data   <= 16'd0;
             flash_wr_trig   <= 1'b0;
             flash_op_type   <= 2'b00;
             flash_wr_addr   <= 24'd0;
             flash_wr_data   <= 32'd0;
             flash_rd_trig   <= 1'b0;
             flash_rd_addr   <= 24'd0;
-            sdram_rd_en     <= 1'b0;
             tx_data         <= 8'd0;
             tx_wrreq        <= 1'b0;
             cur_flash_addr  <= 24'd0;
             last_flash_addr <= 24'd0;
-            remain_bytes    <= 17'd0;
+            packet_bytes    <= 9'd0;
+            flash_word_last <= 1'b0;
             flash_wdata_buf <= 32'd0;
             flash_rdata_buf <= 32'd0;
-            drain_cnt       <= 4'd0;
             watchdog_cnt    <= 24'd0;
             status_success  <= 1'b0;
             status_error    <= 1'b0;
             status_busy     <= 1'b0;
         end else begin
             // 默认单周期脉冲撤销
+            sdram_abort <= 0;
             flash_wr_trig <= 1'b0;
             flash_rd_trig <= 1'b0;
-            sdram_wr_en   <= 1'b0;
-            sdram_rd_en   <= 1'b0;
             tx_wrreq      <= 1'b0;
 
             if (packet_error) begin
@@ -219,12 +211,12 @@ module sdram_flash_bridge (
             end
 
             if (watchdog_cnt >= WATCHDOG_MAX) begin
+                sdram_abort   <= 1;
                 timeout_state <= state;
                 state         <= S_TIMEOUT_0;
                 watchdog_cnt  <= 24'd0;
                 status_error  <= 1'b1;
                 status_busy   <= 1'b0;
-                drain_cnt     <= 4'd0;
                 feed_idx      <= 8'd0;
             end else begin
                 case (state)
@@ -232,12 +224,15 @@ module sdram_flash_bridge (
                         status_busy <= 1'b0;
                         feed_idx    <= 8'd0;
                         // 校验成功触发：进入 SDRAM 极速原子灌入状态
-                        if (flash_check_ok && (flash_data_len > 17'd0)) begin
+                        if (flash_check_ok && (!accepting || packet_error || flash_data_len == 0 ||
+                            flash_data_len > 256 || flash_data_len != {8'd0, received_bytes})) begin
+                            status_error <= 1'b1;
+                        end else if (flash_check_ok) begin
                             status_busy     <= 1'b1;
                             status_error    <= 1'b0;
                             cur_flash_addr  <= flash_addr;
                             last_flash_addr <= flash_addr;
-                            remain_bytes    <= flash_data_len;
+                            packet_bytes    <= received_bytes;
                             feed_idx        <= 8'd0;
                             state           <= S_SDRAM_FEED;
                         end
@@ -248,14 +243,13 @@ module sdram_flash_bridge (
                         end
                     end
 
-                    // ── 阶段 1：将本地缓冲区中合规数据及突发填充零字推入 SDRAM 写 FIFO ──
+                    // 仅在 FIFO 接收当前字时推进，反压期间保持数据及包尾。
                     S_SDRAM_FEED: begin
-                        sdram_wr_en   <= 1'b1;
-                        sdram_wr_data <= (feed_idx < actual_words) ? local_buf[feed_idx] : 16'h0000;
-                        feed_idx      <= feed_idx + 1'b1;
-                        if (feed_idx == target_burst_words - 1'b1) begin
-                            feed_idx <= 8'd0;
-                            state    <= S_FLASH_ERASE;
+                        if (sdram_wr_en) begin
+                            if (sdram_wr_last)
+                                state <= S_FLASH_ERASE;
+                            else
+                                feed_idx <= feed_idx + 1'b1;
                         end
                     end
 
@@ -281,31 +275,20 @@ module sdram_flash_bridge (
 
                     // ── 阶段 3：从 SDRAM 读取数据拼成 32 位 ──
                     S_SDRAM_RD_0: begin
-                        if (!sdram_rd_empty) begin
-                            flash_wdata_buf[31:16] <= sdram_rd_data;
-                            sdram_rd_en            <= 1'b1;
-                            state                  <= S_SDRAM_RD_W0;
+                        if (sdram_rd_en) begin
+                            // Flash 接口固定写 32 位，短尾包不能再取下一包的字。
+                            flash_wdata_buf <= {flash_half, 16'd0};
+                            flash_word_last <= sdram_rd_last;
+                            state <= sdram_rd_last ? S_FLASH_WRITE : S_SDRAM_RD_1;
                         end
-                    end
-
-                    S_SDRAM_RD_W0: begin
-                        state <= S_SDRAM_RD_1;
                     end
 
                     S_SDRAM_RD_1: begin
-                        if (!sdram_rd_empty) begin
-                            flash_wdata_buf[15:0] <= sdram_rd_data;
-                            sdram_rd_en           <= 1'b1;
-                            state                 <= S_SDRAM_RD_W1;
-                        end else if (remain_bytes <= 17'd2) begin
-                            // 若剩余不足 2 字节，低 16 位补 0
-                            flash_wdata_buf[15:0] <= 16'h0000;
-                            state                 <= S_FLASH_WRITE;
+                        if (sdram_rd_en) begin
+                            flash_wdata_buf[15:0] <= flash_half;
+                            flash_word_last <= sdram_rd_last;
+                            state <= S_FLASH_WRITE;
                         end
-                    end
-
-                    S_SDRAM_RD_W1: begin
-                        state <= S_FLASH_WRITE;
                     end
 
                     // ── 阶段 4：调用 flash_top 写入 4 字节 ──
@@ -322,28 +305,16 @@ module sdram_flash_bridge (
                     S_FLASH_WRITE_W: begin
                         if (flash_wr_done) begin
                             cur_flash_addr <= cur_flash_addr + 24'd4;
-                            if (remain_bytes > 17'd4) begin
-                                remain_bytes <= remain_bytes - 17'd4;
-                                state        <= S_SDRAM_RD_0;
-                            end else begin
+                            if (flash_word_last) begin
                                 status_success <= 1'b1;
-                                state          <= S_DRAIN_FIFO;
+                                state <= S_FLASH_READ_TRIG;
+                            end else begin
+                                state <= S_SDRAM_RD_0;
                             end
                         end
                     end
 
-                    // ── 阶段 5：清空 SDRAM 读 FIFO 中多余的突发填充字 (限流防卡死) ──
-                    S_DRAIN_FIFO: begin
-                        if (!sdram_rd_empty && (drain_cnt < 4'd8)) begin
-                            sdram_rd_en <= 1'b1;
-                            drain_cnt   <= drain_cnt + 1'b1;
-                        end else begin
-                            drain_cnt <= 4'd0;
-                            state     <= S_FLASH_READ_TRIG;
-                        end
-                    end
-
-                    // ── 阶段 6：从 Flash 回读数据 ──
+                    // ── 阶段 5：从 Flash 回读数据 ──
                     S_FLASH_READ_TRIG: begin
                         if (flash_rd_rdy) begin
                             flash_rd_trig <= 1'b1;
@@ -359,7 +330,7 @@ module sdram_flash_bridge (
                         end
                     end
 
-                    // ── 阶段 7：通过串口发送回上位机 (高字节到低字节) ──
+                    // ── 阶段 6：通过串口发送回上位机 (高字节到低字节) ──
                     S_TX_BYTE_0: begin
                         if (!tx_full) begin
                             tx_data  <= flash_rdata_buf[31:24];
@@ -392,7 +363,7 @@ module sdram_flash_bridge (
                         end
                     end
 
-                    // ── 阶段 8：超时自愈诊断包发送 (EE <timeout_state> <flags> FF) ──
+                    // ── 阶段 7：超时自愈诊断包发送 (EE <timeout_state> <flags> FF) ──
                     S_TIMEOUT_0: begin
                         if (!tx_full) begin
                             tx_data  <= 8'hEE;

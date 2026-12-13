@@ -20,7 +20,7 @@ module sdram_rw_ctrl #(
     input wire [ 9:0] wr_len,   // 突发写长度
     input wire [ 9:0] rd_len,   // 突发读长度
 
-    output reg  wr_ack,   // 写数据应答 (从写 FIFO 读出一拍数据)
+    output wire wr_ack,   // 写数据应答 (从写 FIFO 读出一拍数据)
     output reg  rd_ack,   // 读数据有效应答 (向读 FIFO 写入一拍数据)
     output wire rw_busy,  // 读写控制器忙碌标志
     output reg  rw_done,  // 本次突发读/写完成脉冲
@@ -119,7 +119,7 @@ module sdram_rw_ctrl #(
                 `W_TRCD: cnt_clk <= (`end_trcd) ? 10'd0 : cnt_clk + 1'b1;
                 `W_CL: cnt_clk <= (`end_tcl) ? 10'd0 : cnt_clk + 1'b1;
                 `W_RD: cnt_clk <= (cnt_clk == cur_len + 10'd2) ? 10'd0 : cnt_clk + 1'b1;
-                `W_WD: cnt_clk <= (cnt_clk == cur_len - 10'd1) ? 10'd0 : cnt_clk + 1'b1;
+                `W_WD: cnt_clk <= (cnt_clk == cur_len - 10'd2) ? 10'd0 : cnt_clk + 1'b1;
                 `W_TWR: cnt_clk <= (`end_twr) ? 10'd0 : cnt_clk + 1'b1;
                 `W_TRP: cnt_clk <= (`end_trp) ? 10'd0 : cnt_clk + 1'b1;
                 default: cnt_clk <= 10'd0;
@@ -158,7 +158,7 @@ module sdram_rw_ctrl #(
             `W_WRITE: next_state = `W_WD;
 
             `W_WD: begin
-                if (cnt_clk == cur_len - 10'd1) next_state = `W_TWR;
+                if (cnt_clk == cur_len - 10'd2) next_state = `W_TWR;
                 else next_state = `W_WD;
             end
 
@@ -184,18 +184,17 @@ module sdram_rw_ctrl #(
         else state <= next_state;
     end
 
-    // 读写应答信号逻辑 (配合 FIFO 握手)
+    // PHY 在进入 W_WRITE 的边沿锁存首字，同一边沿消费 show-ahead 数据。
+    // WRITE 命令本身已写入一个字，后续只需要 len-1 拍 W_WD。
+    assign wr_ack = (state == `W_TRCD && next_state == `W_WRITE) ||
+                    (state == `W_WRITE) ||
+                    (state == `W_WD && cnt_clk < cur_len - 10'd2);
+
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            wr_ack  <= 1'b0;
             rd_ack  <= 1'b0;
             rw_done <= 1'b0;
         end else begin
-            // 写响应：在 W_WRITE 及 W_WD 期间从写 FIFO 取出数据 (提前1拍)
-            wr_ack  <= ((state == `W_TRCD && next_state == `W_WRITE) ||
-                  (state == `W_WRITE) ||
-                  (state == `W_WD && cnt_clk < cur_len - 10'd2));
-
             // 读响应：在 W_RD 期间从 SDRAM 接收有效数据打入读 FIFO (提前对齐首个突发数据)
             rd_ack <= (state == `W_RD && cnt_clk < cur_len);
 
@@ -232,8 +231,10 @@ module sdram_rw_ctrl #(
                 end
 
                 `W_RD: begin
-                    if (cnt_clk == cur_len - 10'd3) begin
-                        {rw_cke, rw_cmd} <= `CMD_B_STOP;  // 提前3拍发读突发终止
+                    // 全页读的 STOP 与 READ 间隔 len 拍，两条命令具有相同 CAS 延迟。
+                    if ((state == `W_CL && cur_len == TCL_CLK + 1) ||
+                        (state == `W_RD && cnt_clk + TCL_CLK + 2 == cur_len)) begin
+                        {rw_cke, rw_cmd} <= `CMD_B_STOP;
                     end else begin
                         {rw_cke, rw_cmd} <= `CMD_NOP;
                     end

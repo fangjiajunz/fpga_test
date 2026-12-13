@@ -3,7 +3,7 @@
 // ==============================================================================
 // 模块名称 : async_fifo_wrapper
 // 模块功能 : 异步 FIFO 工程化通用封装模块
-//   1. 内部例化 Altera 16-bit x 512 深度 dcfifo (Show-ahead 模式)
+//   1. 默认使用 16x512 IP，其他位宽使用参数化 dcfifo (Show-ahead 模式)
 //   2. 内置写/读双时钟域异步复位同步释放电路 (基于 rst_sync)，杜绝复位亚稳态
 //   3. 提供可参数化的几乎满 (almost_full) 与几乎空 (almost_empty) 告警水线
 //   4. 专为 SDRAM 突发传输提供 burst_ready 门限指示：
@@ -83,20 +83,51 @@ module async_fifo_wrapper #(
     // =========================================================================
     // 2. 底层 dcfifo IP 例化
     // =========================================================================
-    async_fifo_16x512 u_async_fifo_16x512 (
-        .aclr   (fifo_aclr),
-        .wrclk  (wr_clk),
-        .wrreq  (wr_en),
-        .data   (wr_data),
-        .wrfull (wr_full),
-        .wrusedw(wr_usedw),
+    generate
+        if (DATA_WIDTH == 16 && FIFO_DEPTH == 512 && ADDR_WIDTH == 9) begin : g_ip
+            async_fifo_16x512 u_fifo (
+                .aclr   (fifo_aclr),
+                .wrclk  (wr_clk),
+                .wrreq  (wr_en),
+                .data   (wr_data),
+                .wrfull (wr_full),
+                .wrusedw(wr_usedw),
 
-        .rdclk  (rd_clk),
-        .rdreq  (rd_en),
-        .q      (rd_data),
-        .rdempty(rd_empty),
-        .rdusedw(rd_usedw)
-    );
+                .rdclk  (rd_clk),
+                .rdreq  (rd_en),
+                .q      (rd_data),
+                .rdempty(rd_empty),
+                .rdusedw(rd_usedw)
+            );
+        end else begin : g_param
+            // 数据及包尾标志共用一个读写指针，跨域后保持原子性。
+            dcfifo #(
+                .intended_device_family("Cyclone IV E"),
+                .lpm_numwords(FIFO_DEPTH),
+                .lpm_width(DATA_WIDTH),
+                .lpm_widthu(ADDR_WIDTH),
+                .lpm_showahead("ON"),
+                .use_eab("ON"),
+                .overflow_checking("ON"),
+                .underflow_checking("ON"),
+                .wrsync_delaypipe(4),
+                .rdsync_delaypipe(4)
+            ) u_fifo (
+                .aclr   (fifo_aclr),
+                .wrclk  (wr_clk),
+                .wrreq  (wr_en),
+                .data   (wr_data),
+                .wrfull (wr_full),
+                .wrusedw(wr_usedw),
+
+                .rdclk  (rd_clk),
+                .rdreq  (rd_en),
+                .q      (rd_data),
+                .rdempty(rd_empty),
+                .rdusedw(rd_usedw)
+            );
+        end
+    endgenerate
 
     // =========================================================================
     // 3. 状态门限与 SDRAM 突发指示逻辑

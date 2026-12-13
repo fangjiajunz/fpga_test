@@ -5,7 +5,7 @@
 // 模块功能 : 应用业务编排核心 (Application Core)
 //   1. 接收 top.v 提供的干净同步时钟与同步释放复位
 //   2. 串口接收上位机数据，通过 decode 解码并由 sdram_flash_bridge 写入 SDRAM
-//   3. 采用 sdram_fifo_ctrl 实现 SDRAM 读写分离 (双异步 FIFO 隔离)
+//   3. 采用 sdram_fifo_top 实现 SDRAM 读写分离 (双异步 FIFO 隔离)
 //   4. 校验通过 (check_ok) 后，自动触发将 SDRAM 中的数据读取并写入 Flash (W25Q16)
 //   5. 按键 key[1] 触发时，直接从 Flash 读取数据并通过串口 TX 发送回上位机
 // ==============================================================================
@@ -181,42 +181,48 @@ module app #(
     );
 
     // ================================================================
-    // 5. SDRAM 控制器底层 (sdram_top)
-    // ================================================================
-    wire        sdram_wr_req;
-    wire        sdram_rd_req;
-    wire [23:0] sdram_wr_addr;
-    wire [23:0] sdram_rd_addr;
-    wire [ 9:0] sdram_wr_len;
-    wire [ 9:0] sdram_rd_len;
-    wire [15:0] sdram_wr_data;
-    wire        sdram_wr_ack;
-    wire        sdram_rd_ack;
-    wire [15:0] sdram_rd_data;
-    wire        sdram_rw_busy;
-    wire        sdram_rw_done;
+    // 5. SDRAM 变长包 FIFO，数据按高字节优先传输
     wire        sdram_init_done;
+    wire        sdram_user_wr_en;
+    wire [15:0] sdram_user_wr_data;
+    wire        sdram_user_wr_full;
+    wire        sdram_user_wr_last;
+    wire [ 1:0] sdram_user_wr_keep;
 
-    sdram_top #(
-        .CLK_FREQ_MHZ(100)
-    ) u_sdram_top (
-        .ref_clk(clk_100m),
-        .out_clk(clk_100m_shift),
-        .rst_n  (rst_n_100m),
+    wire        sdram_user_rd_en;
+    wire [15:0] sdram_user_rd_data;
+    wire        sdram_user_rd_empty;
+    wire        sdram_user_rd_last;
+    wire [ 1:0] sdram_user_rd_keep;
 
-        .wr_req   (sdram_wr_req),
-        .rd_req   (sdram_rd_req),
-        .wr_addr  (sdram_wr_addr),
-        .rd_addr  (sdram_rd_addr),
-        .wr_len   (sdram_wr_len),
-        .rd_len   (sdram_rd_len),
-        .wr_data  (sdram_wr_data),
-        .wr_ack   (sdram_wr_ack),
-        .rd_ack   (sdram_rd_ack),
-        .rd_data  (sdram_rd_data),
-        .rw_busy  (sdram_rw_busy),
-        .rw_done  (sdram_rw_done),
+    // 看门狗中止后丢弃残留半包，在 SDRAM 域同步释放复位。
+    wire sdram_abort;
+    wire fifo_rst_n;
+    rst_sync u_fifo_reset (
+        .clk(clk_100m), .async_rst_n(rst_n_100m && !sdram_abort),
+        .ext_en(1'b1), .sync_rst_n(fifo_rst_n)
+    );
+
+    sdram_fifo_top u_sdram_fifo_top (
+        .ref_clk  (clk_100m),
+        .out_clk  (clk_100m_shift),
+        .rst_n    (fifo_rst_n),
         .init_done(sdram_init_done),
+        // 用户写通道 (50MHz sys_clk)
+        .user_wr_clk  (sys_clk),
+        .user_wr_en   (sdram_user_wr_en),
+        .user_wr_data (sdram_user_wr_data),
+        .user_wr_full (sdram_user_wr_full),
+        .user_wr_last (sdram_user_wr_last),
+        .user_wr_keep (sdram_user_wr_keep),
+
+        // 用户读通道 (50MHz sys_clk)
+        .user_rd_clk  (sys_clk),
+        .user_rd_en   (sdram_user_rd_en),
+        .user_rd_data (sdram_user_rd_data),
+        .user_rd_empty(sdram_user_rd_empty),
+        .user_rd_last (sdram_user_rd_last),
+        .user_rd_keep (sdram_user_rd_keep),
 
         .sdram_clk  (sdram_clk),
         .sdram_cke  (sdram_cke),
@@ -228,62 +234,6 @@ module app #(
         .sdram_addr (sdram_addr),
         .sdram_dqm  (sdram_dqm),
         .sdram_data (sdram_data)
-    );
-
-    // ================================================================
-    // 6. SDRAM 读写分离抽象层 (sdram_fifo_ctrl)
-    //    双异步 FIFO 实现用户时钟域 (50MHz) 与 SDRAM 控制器 (100MHz) 解耦
-    // ================================================================
-    wire        sdram_user_wr_en;
-    wire [15:0] sdram_user_wr_data;
-    wire        sdram_user_wr_full;
-    wire [ 8:0] sdram_user_wr_usedw;
-
-    wire        sdram_user_rd_en;
-    wire [15:0] sdram_user_rd_data;
-    wire        sdram_user_rd_empty;
-    wire [ 8:0] sdram_user_rd_usedw;
-
-    sdram_fifo_ctrl #(
-        .DATA_WIDTH(16),
-        .FIFO_DEPTH(512),
-        .ADDR_WIDTH(9),
-        .BURST_LEN (4),
-        .BASE_ADDR (24'h000000),
-        .MAX_ADDR  (24'h3FFFFF)
-    ) u_sdram_fifo_ctrl (
-        .rst_n(rst_n_100m),
-
-        // 用户写通道 (50MHz sys_clk)
-        .user_wr_clk  (sys_clk),
-        .user_wr_en   (sdram_user_wr_en),
-        .user_wr_data (sdram_user_wr_data),
-        .user_wr_full (sdram_user_wr_full),
-        .user_wr_usedw(sdram_user_wr_usedw),
-
-        // 用户读通道 (50MHz sys_clk)
-        .user_rd_clk  (sys_clk),
-        .user_rd_en   (sdram_user_rd_en),
-        .user_rd_data (sdram_user_rd_data),
-        .user_rd_empty(sdram_user_rd_empty),
-        .user_rd_usedw(sdram_user_rd_usedw),
-
-        // 直连底层 sdram_top 控制器
-        .sdram_clk      (clk_100m),
-        .sdram_init_done(sdram_init_done),
-        .sdram_rw_busy  (sdram_rw_busy),
-        .sdram_rw_done  (sdram_rw_done),
-        .sdram_wr_ack   (sdram_wr_ack),
-        .sdram_rd_ack   (sdram_rd_ack),
-        .sdram_rd_data  (sdram_rd_data),
-
-        .sdram_wr_req (sdram_wr_req),
-        .sdram_rd_req (sdram_rd_req),
-        .sdram_wr_addr(sdram_wr_addr),
-        .sdram_rd_addr(sdram_rd_addr),
-        .sdram_wr_len (sdram_wr_len),
-        .sdram_rd_len (sdram_rd_len),
-        .sdram_wr_data(sdram_wr_data)
     );
 
     // ================================================================
@@ -349,15 +299,18 @@ module app #(
         .packet_error  (packet_error),
 
         // SDRAM 读写分离用户端口
+        .sdram_abort   (sdram_abort),
         .sdram_wr_en   (sdram_user_wr_en),
         .sdram_wr_data (sdram_user_wr_data),
         .sdram_wr_full (sdram_user_wr_full),
-        .sdram_wr_usedw(sdram_user_wr_usedw),
+        .sdram_wr_last (sdram_user_wr_last),
+        .sdram_wr_keep (sdram_user_wr_keep),
 
         .sdram_rd_en   (sdram_user_rd_en),
         .sdram_rd_data (sdram_user_rd_data),
         .sdram_rd_empty(sdram_user_rd_empty),
-        .sdram_rd_usedw(sdram_user_rd_usedw),
+        .sdram_rd_last (sdram_user_rd_last),
+        .sdram_rd_keep (sdram_user_rd_keep),
 
         // Flash 用户业务端口
         .flash_wr_trig(flash_user_wr_trig),

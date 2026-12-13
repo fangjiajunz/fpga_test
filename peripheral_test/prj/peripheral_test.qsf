@@ -354,6 +354,7 @@ set_global_assignment -name VERILOG_FILE ../rtl/drv/sdram/sdram_arbiter.v
 set_global_assignment -name VERILOG_FILE ../rtl/drv/sdram/sdram_phy.v
 set_global_assignment -name VERILOG_FILE ../rtl/drv/sdram/sdram_top.v
 set_global_assignment -name VERILOG_FILE ../rtl/drv/sdram/sdram_fifo_ctrl.v
+set_global_assignment -name VERILOG_FILE ../rtl/drv/sdram/sdram_fifo_top.v
 set_global_assignment -name VERILOG_FILE ../rtl/test/flash_test_app.v
 set_global_assignment -name VERILOG_FILE ../rtl/test/sdram_test_app.v
 set_global_assignment -name VERILOG_FILE ../rtl/test/sdram_report_app.v
