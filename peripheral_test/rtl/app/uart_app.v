@@ -1,103 +1,59 @@
+`timescale 1ns / 1ps
+`include "uart_protocol_def.vh"
+
+// 按 {TYPE, CMD} 分发。载荷索引 0 是命令，后续字节是参数。
+// 在收到 packet_done 前仅暂存参数。未知命令和参数长度错误不改变输出。
 module uart_app (
-    input wire clk,
-    input wire rst_n,
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire        packet_start,
+    input  wire [7:0]  packet_type,
+    input  wire [16:0] packet_len,
+    input  wire        data_out_valid,
+    input  wire [7:0]  data_out,
+    input  wire [16:0] data_out_addr,
+    input  wire        packet_done,
+    input  wire        packet_error,
 
-    // 协议解析层输入接口 (来自 decode)
-    input wire        data_out_valid,
-    input wire [ 7:0] data_out,
-    input wire [16:0] data_out_addr,
-    input wire [ 7:0] packet_type,
-    input wire [16:0] packet_len,
-    input wire        packet_done,
-    input wire        packet_error,
-    input wire        check_ok,
-
-    // 物理 TX FIFO 发送接口 (去往 uart_core)
-    output reg [7:0] tx_data,
-    output reg       tx_wrreq,
-
-    // Flash 控制接口
-    output reg        flash_start,     // 启动 Flash 写入脉冲（指示地址和长度已就绪）
-    output reg [16:0] flash_data_len,  // 实际写入 Flash 的数据总字节数 (packet_len - 4)
-    output reg        flash_wr_en,     // 写入数据流使能脉冲
-    output reg [ 7:0] flash_data,      // 写入数据
-    output reg [23:0] flash_addr,      // Flash 24 位起始写入地址
-    output reg        flash_check_ok,  // 发送/接收完毕且校验成功脉冲 (通知下游提交/固化)
-
-    // 板载外设接口
-    output reg  [3:0] led,
-    input  wire [3:0] key
+    output reg  [3:0]  led,
+    output reg         led_update,
+    output reg         cmd_error
 );
+    reg [7:0] cmd;
+    reg [3:0] led_pending;
 
-    reg [23:0] temp_adders;
-    reg [ 3:0] temp_led;
-    reg [ 7:0] wr_reg;
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            temp_adders    <= 24'd0;
-            temp_led       <= 4'b0000;
-            flash_start    <= 1'b0;
-            flash_data_len <= 17'd0;
-            flash_addr     <= 24'd0;
-            flash_data     <= 8'd0;
-            flash_wr_en    <= 1'b0;
-            flash_check_ok <= 1'b0;
-            led            <= 4'b0000;
-            tx_data        <= 8'd0;
-            tx_wrreq       <= 1'b0;
+            cmd         <= 0;
+            led_pending <= 0;
+            led         <= 0;
+            led_update  <= 0;
+            cmd_error   <= 0;
         end else begin
-            // 脉冲信号默认拉低
-            flash_wr_en    <= 1'b0;
-            flash_start    <= 1'b0;
-            flash_check_ok <= 1'b0;
+            led_update <= 0;
+            cmd_error  <= 0;
 
-            // =================================================================
-            // 1. 数据接收与流式输出 (packet_type == 8'h01: Flash 数据包)
-            // =================================================================
-            if (data_out_valid && (packet_type == 8'h01)) begin
-                case (data_out_addr)
-                    17'd0: begin
-                        wr_reg <= data_out;
+            if (packet_start || packet_error) begin
+                cmd         <= 0;
+                led_pending <= 0;
+            end else if (data_out_valid) begin
+                if (data_out_addr == 0)
+                    cmd <= data_out;
+                else if (data_out_addr == 1)
+                    led_pending <= data_out[3:0];
+            end else if (packet_done) begin
+                case ({packet_type, cmd})
+                    {`UART_TYPE_CMD, `UART_CMD_LED_CTRL}: begin
+                        if (packet_len == 17'd2) begin
+                            led        <= led_pending;
+                            led_update <= 1'b1;
+                        end else begin
+                            cmd_error <= 1'b1;
+                        end
                     end
-                    17'd1: begin
-                        temp_adders[23:16] <= data_out;  // 地址高字节 [23:16]
-                    end
-                    17'd2: begin
-                        temp_adders[15:8] <= data_out;  // 地址中字节 [15:8]
-                    end
-                    17'd3: begin
-                        temp_adders[7:0] <= data_out;  // 地址低字节 [7:0]
-                        // 拼接完整 24 位 Flash 写入起始地址
-                        flash_addr       <= {temp_adders[23:8], data_out};
-                        // 计算待写数据长度 (packet_len - 4)
-                        flash_data_len   <= (packet_len >= 17'd4) ? (packet_len - 17'd4) : 17'd0;
-                        flash_start      <= (packet_len > 17'd4);
-                    end
-                    default: begin
-                        // 第 4 字节开始是实际待写入 Flash 的流式数据
-                        flash_data  <= data_out;
-                        flash_wr_en <= 1'b1;  // 产生一拍数据写入脉冲
-                    end
+                    default: cmd_error <= 1'b1;
                 endcase
-            end
-
-            // 暂存 LED 控制数据 (packet_type == 8'h00)
-            if (data_out_valid && (packet_type == 8'h00) && (data_out_addr == 17'd0)) begin
-                temp_led <= data_out[3:0];
-            end
-
-            // =================================================================
-            // 2. 整包接收完毕且校验通过处理 (Commit)
-            // =================================================================
-            if (packet_done && check_ok) begin
-                if (packet_type == 8'h01) begin
-                    flash_check_ok <= 1'b1;  // 发送完成且校验正确，给下游 Flash 模块发 check_ok 信号
-                    led            <= 4'b0001;
-                end else if (packet_type == 8'h00) begin
-                    led <= temp_led;
-                end
             end
         end
     end
-
 endmodule

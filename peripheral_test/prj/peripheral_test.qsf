@@ -38,7 +38,7 @@
 
 set_global_assignment -name DEVICE EP4CE10F17C8
 set_global_assignment -name FAMILY "Cyclone IV E"
-set_global_assignment -name TOP_LEVEL_ENTITY app_time
+set_global_assignment -name TOP_LEVEL_ENTITY top
 set_global_assignment -name ORIGINAL_QUARTUS_VERSION 18.1.0
 set_global_assignment -name PROJECT_CREATION_TIME_DATE "16:07:18  MAY 04, 2026"
 set_global_assignment -name LAST_QUARTUS_VERSION "18.1.0 Standard Edition"
@@ -88,20 +88,12 @@ set_location_assignment PIN_E16 -to key[0]
 set_location_assignment PIN_E15 -to key[1]
 set_location_assignment PIN_M15 -to key[2]
 set_location_assignment PIN_M16 -to key[3]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to key[0]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to key[1]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to key[2]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to key[3]
 
 # LEDs
 set_location_assignment PIN_D11 -to led[0]
 set_location_assignment PIN_C11 -to led[1]
 set_location_assignment PIN_E10 -to led[2]
 set_location_assignment PIN_F9 -to led[3]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[0]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[1]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[2]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[3]
 
 # Touch key and buzzer
 # set_location_assignment PIN_F8 -to touch_key
@@ -116,12 +108,6 @@ set_location_assignment PIN_P16 -to seg_sel[2]
 set_location_assignment PIN_P15 -to seg_sel[3]
 set_location_assignment PIN_R16 -to seg_sel[4]
 set_location_assignment PIN_T15 -to seg_sel[5]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_sel[0]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_sel[1]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_sel[2]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_sel[3]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_sel[4]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_sel[5]
 
 set_location_assignment PIN_M11 -to seg_led[0]
 set_location_assignment PIN_N12 -to seg_led[1]
@@ -131,20 +117,10 @@ set_location_assignment PIN_M10 -to seg_led[4]
 set_location_assignment PIN_N11 -to seg_led[5]
 set_location_assignment PIN_P11 -to seg_led[6]
 set_location_assignment PIN_D9 -to seg_led[7]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[0]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[1]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[2]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[3]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[4]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[5]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[6]
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[7]
 
 # USB UART
 set_location_assignment PIN_N5 -to uart_rxd
 set_location_assignment PIN_M7 -to uart_txd
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to uart_rxd
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to uart_txd
 
 
 
@@ -173,34 +149,10 @@ set_location_assignment PIN_T11 -to lcd_rgb[12]
 set_location_assignment PIN_R11 -to lcd_rgb[11]
 
 # RGB TFT-LCD 电平标准
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_bl
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_de
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_hs
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_vs
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_clk
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rst
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[15]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[14]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[13]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[12]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[11]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[10]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[9]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[8]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[7]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[6]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[5]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[4]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[3]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[2]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[1]
-set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[0]
 
 # I2C bus
 set_location_assignment PIN_D8 -to iic_scl
 set_location_assignment PIN_C8 -to iic_sda
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to iic_scl
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to iic_sda
 
 # SDRAM
 set_location_assignment PIN_B14 -to sdram_clk
@@ -244,17 +196,6 @@ set_location_assignment PIN_L16 -to sdram_data[14]
 set_location_assignment PIN_L15 -to sdram_data[15]
 
 # SDRAM IOE Fast Registers
-set_instance_assignment -name FAST_INPUT_REGISTER ON -to sdram_data[*]
-set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_data[*]
-set_instance_assignment -name FAST_OUTPUT_ENABLE_REGISTER ON -to sdram_data[*]
-set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_addr[*]
-set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_ba[*]
-set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_cas_n
-set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_ras_n
-set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_we_n
-set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_cs_n
-set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_cke
-set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_dqm[*]
 
 # SD card SPI mode
 # set_location_assignment PIN_K1 -to sd_miso
@@ -271,10 +212,6 @@ set_location_assignment PIN_D2 -to spi_cs_n
 set_location_assignment PIN_H1 -to spi_sclk
 set_location_assignment PIN_C1 -to spi_mosi
 set_location_assignment PIN_H2 -to spi_miso
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spi_cs_n
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spi_sclk
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spi_mosi
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spi_miso
 
 # EPCS 引脚复用：配置完成后释放为普通 I/O
 set_global_assignment -name RESERVE_ASDO_AFTER_CONFIGURATION "USE AS REGULAR IO"
@@ -286,12 +223,6 @@ set_global_assignment -name CYCLONEII_RESERVE_NCEO_AFTER_CONFIGURATION "USE AS R
 
 set_global_assignment -name POWER_PRESET_COOLING_SOLUTION "23 MM HEAT SINK WITH 200 LFPM AIRFLOW"
 set_global_assignment -name POWER_BOARD_THERMAL_MODEL "NONE (CONSERVATIVE)"
-set_global_assignment -name PARTITION_NETLIST_TYPE SOURCE -section_id Top
-set_global_assignment -name PARTITION_FITTER_PRESERVATION_LEVEL PLACEMENT_AND_ROUTING -section_id Top
-set_global_assignment -name PARTITION_COLOR 16764057 -section_id Top
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to sys_clk
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to sys_rst_n
-set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to rst_n_sys
 # set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to key[0]
 # set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to key[1]
 # set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to key[2]
@@ -321,7 +252,7 @@ set_global_assignment -name VERILOG_FILE ../rtl/top.v
 set_global_assignment -name VERILOG_FILE ../rtl/app/app.v
 set_global_assignment -name VERILOG_FILE ../rtl/app/uart_app.v
 set_global_assignment -name VERILOG_FILE ../rtl/app/uart_echo_app.v
-set_global_assignment -name VERILOG_FILE ../rtl/app/sdram_flash_bridge.v
+set_global_assignment -name SEARCH_PATH ../rtl/protocol
 set_global_assignment -name VERILOG_FILE ../rtl/app/uart_tx_arbiter.v
 set_global_assignment -name VERILOG_FILE ../rtl/common/rst_sync.v
 set_global_assignment -name VERILOG_FILE ../rtl/common/counter_mod_n.v
@@ -366,4 +297,73 @@ set_global_assignment -name QIP_FILE ipcore/fifo_ip/async_fifo_16x512.qip
 set_global_assignment -name MIF_FILE ipcore/rom/rom_test.mif
 set_global_assignment -name QIP_FILE ipcore/rom/rom_256x8.qip
 set_global_assignment -name QIP_FILE ipcore/pll/pll_100m.qip
+set_global_assignment -name PARTITION_NETLIST_TYPE SOURCE -section_id Top
+set_global_assignment -name PARTITION_FITTER_PRESERVATION_LEVEL PLACEMENT_AND_ROUTING -section_id Top
+set_global_assignment -name PARTITION_COLOR 16764057 -section_id Top
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to key[0]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to key[1]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to key[2]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to key[3]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[0]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[1]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[2]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[3]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_sel[0]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_sel[1]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_sel[2]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_sel[3]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_sel[4]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_sel[5]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[0]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[1]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[2]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[3]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[4]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[5]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[6]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to seg_led[7]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to uart_rxd
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to uart_txd
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_bl
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_de
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_hs
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_vs
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_clk
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rst
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[15]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[14]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[13]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[12]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[11]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[10]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[9]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[8]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[7]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[6]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[5]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[4]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[3]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[2]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[1]
+set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to lcd_rgb[0]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to iic_scl
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to iic_sda
+set_instance_assignment -name FAST_INPUT_REGISTER ON -to sdram_data[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_data[*]
+set_instance_assignment -name FAST_OUTPUT_ENABLE_REGISTER ON -to sdram_data[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_addr[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_ba[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_cas_n
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_ras_n
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_we_n
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_cs_n
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_cke
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to sdram_dqm[*]
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spi_cs_n
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spi_sclk
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spi_mosi
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spi_miso
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to sys_clk
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to sys_rst_n
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to rst_n_sys
 set_instance_assignment -name PARTITION_HIERARCHY root_partition -to | -section_id Top

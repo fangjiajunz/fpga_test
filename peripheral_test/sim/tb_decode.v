@@ -29,6 +29,7 @@ module tb_decode;
     decode u_dut (
         .sys_clk       (clk),
         .sys_rst_n     (rst_n),
+        .in_error      (1'b0),
         .in_data       (in_data),
         .data_ready    (data_ready),
         .data_out_valid(data_out_valid),

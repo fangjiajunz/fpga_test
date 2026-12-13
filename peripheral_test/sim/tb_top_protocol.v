@@ -37,20 +37,6 @@ module tb_top_protocol;
         forever #(CLK_PERIOD / 2) sys_clk = ~sys_clk;
     end
 
-    always @(posedge sys_clk) begin
-        if (dut.u_uart_core.rx_valid) begin
-            $display("[CORE_RX] valid data=0x%02h time=%0t", dut.u_uart_core.rx_data, $time);
-        end
-        if (dut.u_decode.data_out_valid) begin
-            $display("[DECODE_OUT] type=%02h addr=%0d data=%02h time=%0t",
-                     dut.u_decode.packet_type, dut.u_decode.data_out_addr, dut.u_decode.data_out, $time);
-        end
-        if (dut.u_decode.packet_done) begin
-            $display("[DECODE_DONE] check_ok=%b packet_error=%b time=%0t",
-                     dut.u_decode.check_ok, dut.u_decode.packet_error, $time);
-        end
-    end
-
     task wait_cycles;
         input integer n;
         repeat (n) @(posedge sys_clk);
@@ -72,76 +58,36 @@ module tb_top_protocol;
         end
     endtask
 
+    task send_led(input [7:0] value, input [7:0] checksum);
+        begin
+            send_uart_byte(8'h55);
+            send_uart_byte(8'h55);
+            send_uart_byte(8'h00);
+            send_uart_byte(8'h00);
+            send_uart_byte(8'h02);
+            send_uart_byte(8'h01);
+            send_uart_byte(value);
+            send_uart_byte(checksum);
+            wait_cycles(BAUD_CYCLES * 2);
+        end
+    endtask
+
     initial begin
-        uart_rxd  = 1'b1;
-        sys_rst_n = 1'b0;
-        #(CLK_PERIOD * 10);
-        sys_rst_n = 1'b1;
-        #(CLK_PERIOD * 20);
-
-        $display("--- Step 1: Send LED command packet (LED -> 4'b0101) ---");
-        // 包格式: SYNC(0x55, 0x55) + TYPE(0x00) + LEN(0x00, 0x01) + PAYLOAD(0x05) + CHECKSUM
-        // CHECKSUM = (TYPE 0x00 + LEN_H 0x00 + LEN_L 0x01 + PAYLOAD 0x05) = 0x06
-        send_uart_byte(8'h55);
-        send_uart_byte(8'h55);
-        send_uart_byte(8'h00);
-        send_uart_byte(8'h00);
-        send_uart_byte(8'h01);
-        send_uart_byte(8'h05);
-        send_uart_byte(8'h06); // checksum
-
-        // 等待几个比特周期让流水线解析完
-        wait_cycles(BAUD_CYCLES * 5);
-
-        if (led === 4'b0101) begin
-            $display("[PASS] Step 1: LED successfully updated to 4'b0101!");
-        end else begin
-            $display("[FAIL] Step 1: Expected led=4'b0101, got %b", led);
-            $finish;
-        end
-
-        $display("--- Step 2: Send LED command packet (LED -> 4'b1010) ---");
-        // 包格式: 0x55, 0x55, 0x00, 0x00, 0x01, 0x0A, CHECKSUM = 0x00 + 0x00 + 0x01 + 0x0A = 0x0B
-        send_uart_byte(8'h55);
-        send_uart_byte(8'h55);
-        send_uart_byte(8'h00);
-        send_uart_byte(8'h00);
-        send_uart_byte(8'h01);
-        send_uart_byte(8'h0a);
-        send_uart_byte(8'h0b); // checksum
-
-        wait_cycles(BAUD_CYCLES * 5);
-
-        if (led === 4'b1010) begin
-            $display("[PASS] Step 2: LED successfully updated to 4'b1010!");
-        end else begin
-            $display("[FAIL] Step 2: Expected led=4'b1010, got %b", led);
-            $finish;
-        end
-
-        $display("--- Step 3: Send Corrupted Checksum Packet (Should be rejected) ---");
-        // 发送损坏校验和，LED 应当保持 4'b1010
-        send_uart_byte(8'h55);
-        send_uart_byte(8'h55);
-        send_uart_byte(8'h00);
-        send_uart_byte(8'h00);
-        send_uart_byte(8'h01);
-        send_uart_byte(8'h0f); // 试图置为 0xF
-        send_uart_byte(8'hEE); // 错误校验和 (正确应为 0x10)
-
-        wait_cycles(BAUD_CYCLES * 5);
-
-        if (led === 4'b1010) begin
-            $display("[PASS] Step 3: Corrupted packet was correctly rejected! LED remained 4'b1010.");
-        end else begin
-            $display("[FAIL] Step 3: Corrupted packet was wrongly accepted! led=%b", led);
-            $finish;
-        end
-
-        $display("==================================================");
-        $display("ALL END-TO-END PROTOCOL TESTS PASSED SUCCESSFULLY!");
-        $display("==================================================");
+        uart_rxd = 1;
+        sys_rst_n = 0;
+        wait_cycles(10);
+        sys_rst_n = 1;
+        wait (dut.rst_n_sys);
+        wait_cycles(20);
+        send_led(8'h05, 8'h08);
+        if (led !== 4'h5) $fatal(1, "LED command failed: %h", led);
+        send_led(8'h0a, 8'h0d);
+        if (led !== 4'ha) $fatal(1, "LED update failed");
+        send_led(8'h0f, 8'hee);
+        if (led !== 4'ha) $fatal(1, "Bad checksum changed LED");
+        if (uart_txd !== 1 || dut.spi_cs_n !== 1) $fatal(1, "Unexpected TX or SPI");
+        $display("PASS UART -> TYPE/CMD -> LED");
         $finish;
     end
-
+    initial #5000000 $fatal(1, "Timeout");
 endmodule
