@@ -1,214 +1,179 @@
-module lcd_driver (
-    input  wire        lcd_pclk,    // 像素时钟（由 clk_div 提供）
-    input  wire        rst_n,       // 全局复位，低有效
-    input  wire [15:0] lcd_id,      // LCD 屏幕 ID，决定使用哪套时序参数
-    input  wire [15:0] pixel_data,  // 来自 lcd_display 的像素数据（RGB565）
-    output reg  [10:0] pixel_xpos,  // 输出给 lcd_display 的像素列坐标
-    output reg  [10:0] pixel_ypos,  // 输出给 lcd_display 的像素行坐标
-    output reg  [10:0] h_disp,      // 水平有效显示区宽度
-    output reg  [10:0] v_disp,      // 垂直有效显示区高度
-    output reg         data_req,    // 数据请求信号（提前 2 拍）
+`timescale 1ns / 1ps
 
-    output reg         lcd_de,   // 数据使能信号
-    output wire        lcd_hs,   // 行同步（DE 模式下恒为高）
-    output wire        lcd_vs,   // 场同步（DE 模式下恒为高）
-    output wire        lcd_bl,   // 背光控制（恒开启）
-    output wire        lcd_clk,  // 像素时钟输出
-    output wire        lcd_rst,  // LCD 复位（跟随 rst_n）
-    output wire [15:0] lcd_rgb   // RGB565 数据输出
+// ==============================================================================
+// 模块名称 : lcd_driver
+// 模块功能 : RGB565 TFT-LCD 时序驱动（单时钟域参数化设计）
+//   1. 默认参数适配 4.3 寸 800x480 屏（ATK-4384），50MHz 系统时钟下 2 分频为 25MHz
+//   2. 全模块及用户像素接口均运行在 clk 单时钟域，无门控时钟与跨时钟域问题
+//   3. 物理引脚 lcd_clk 在像素周期起始上升沿随数据同步发射，半周期后下降沿供屏稳定锁存
+//   4. 用户接口时序契约（全部 0-based 坐标）：
+//      - frame_start : 每帧起始拉高 1 个 clk 周期（位于场消隐期）
+//      - pixel_req   : 拉高 1 个 clk 周期，同拍输出有效坐标 pixel_x/pixel_y
+//      - pixel_data  : 用户须在 pixel_req 后的下一拍 clk 提供对应 RGB565 数据
+// ==============================================================================
+
+module lcd_driver #(
+    parameter integer        CLK_DIV = 2,        // 像素时钟分频比（须 >= 2 且为偶数，50MHz/2 = 25MHz）
+    parameter         [10:0] H_SYNC  = 11'd128,  // 行同步脉宽
+    parameter         [10:0] H_BACK  = 11'd88,   // 行显示后沿
+    parameter         [10:0] H_DISP  = 11'd800,  // 行有效像素宽度
+    parameter         [10:0] H_FRONT = 11'd40,   // 行显示前沿
+    parameter         [10:0] V_SYNC  = 11'd2,    // 场同步脉宽
+    parameter         [10:0] V_BACK  = 11'd33,   // 场显示后沿
+    parameter         [10:0] V_DISP  = 11'd480,  // 场有效显示高度
+    parameter         [10:0] V_FRONT = 11'd10,   // 场显示前沿
+    parameter                DE_MODE = 1'b1      // 1: DE 模式（HS/VS 恒高）; 0: HV 同步模式（低有效）
+) (
+    // 系统控制接口
+    input wire clk,    // 系统时钟（默认 50MHz）
+    input wire rst_n,  // 异步复位，低有效
+    input wire bl_en,  // 背光使能（1: 开启, 0: 关闭；可接 PWM）
+
+    // 用户像素接口（同步于 clk 时钟域）
+    output reg         frame_start,  // 帧起始脉冲（1 个 clk 周期，位于消隐期）
+    output reg         pixel_req,    // 像素请求脉冲（1 个 clk 周期，与 pixel_x/y 同拍对齐）
+    output reg  [10:0] pixel_x,      // 列坐标（0 ~ H_DISP-1，非请求期为 0）
+    output reg  [10:0] pixel_y,      // 行坐标（0 ~ V_DISP-1，非请求期为 0）
+    input  wire [15:0] pixel_data,   // RGB565 像素数据（pixel_req 后的下一拍有效）
+
+    // LCD 物理接口（直连开发板引脚）
+    output wire        lcd_bl,   // 背光控制
+    output reg         lcd_clk,  // 像素时钟输出（clk / CLK_DIV）
+    output wire        lcd_rst,  // LCD 硬件复位（低有效）
+    output reg         lcd_de,   // 数据使能（高有效）
+    output reg         lcd_hs,   // 行同步
+    output reg         lcd_vs,   // 场同步
+    output reg  [15:0] lcd_rgb   // RGB565 数据输出
 );
-    //  |←SYNC→|←BACK→|←──────DISP──────→|←FRONT→|
-    // 支持的 RGB LCD 屏幕时序参数。
 
-    localparam [10:0] H_SYNC_4342 = 11'd41;
-    localparam [10:0] H_BACK_4342 = 11'd2;
-    localparam [10:0] H_DISP_4342 = 11'd480;
-    localparam [10:0] H_TOTAL_4342 = 11'd525;
-    localparam [10:0] V_SYNC_4342 = 11'd10;
-    localparam [10:0] V_BACK_4342 = 11'd2;
-    localparam [10:0] V_DISP_4342 = 11'd272;
-    localparam [10:0] V_TOTAL_4342 = 11'd286;
+    // =========================================================================
+    // 内部时序派生常量
+    // =========================================================================
+    localparam integer             EFF_DIV    = (CLK_DIV < 2) ? 2 : CLK_DIV;
+    localparam integer             DIV_W      = (EFF_DIV <= 2) ? 1 : $clog2(EFF_DIV);
+    localparam integer             DIV_LAST_I = EFF_DIV - 1;
+    localparam integer             DIV_HALF_I = (EFF_DIV / 2) - 1;
+    localparam integer             REQ_PRE_I  = (EFF_DIV > 2) ? (EFF_DIV - 3) : 0;
 
-    localparam [10:0] H_SYNC_7084 = 11'd128;
-    localparam [10:0] H_BACK_7084 = 11'd88;
-    localparam [10:0] H_DISP_7084 = 11'd800;
-    localparam [10:0] H_TOTAL_7084 = 11'd1056;
-    localparam [10:0] V_SYNC_7084 = 11'd2;
-    localparam [10:0] V_BACK_7084 = 11'd33;
-    localparam [10:0] V_DISP_7084 = 11'd480;
-    localparam [10:0] V_TOTAL_7084 = 11'd525;
+    localparam         [DIV_W-1:0] DIV_LAST   = DIV_LAST_I                           [DIV_W-1:0];
+    localparam         [DIV_W-1:0] DIV_HALF   = DIV_HALF_I                           [DIV_W-1:0];
+    localparam         [DIV_W-1:0] REQ_PRE    = REQ_PRE_I                            [DIV_W-1:0];
+    localparam         [DIV_W-1:0] DIV_ONE    = 1;
 
-    localparam [10:0] H_SYNC_7016 = 11'd20;
-    localparam [10:0] H_BACK_7016 = 11'd140;
-    localparam [10:0] H_DISP_7016 = 11'd1024;
-    localparam [10:0] H_TOTAL_7016 = 11'd1344;
-    localparam [10:0] V_SYNC_7016 = 11'd3;
-    localparam [10:0] V_BACK_7016 = 11'd20;
-    localparam [10:0] V_DISP_7016 = 11'd600;
-    localparam [10:0] V_TOTAL_7016 = 11'd635;
+    localparam         [     10:0] H_START    = H_SYNC + H_BACK;
+    localparam         [     10:0] H_END      = H_START + H_DISP;
+    localparam         [     10:0] H_TOTAL    = H_END + H_FRONT;
 
-    localparam [10:0] H_SYNC_1018 = 11'd10;
-    localparam [10:0] H_BACK_1018 = 11'd80;
-    localparam [10:0] H_DISP_1018 = 11'd1280;
-    localparam [10:0] H_TOTAL_1018 = 11'd1440;
-    localparam [10:0] V_SYNC_1018 = 11'd3;
-    localparam [10:0] V_BACK_1018 = 11'd10;
-    localparam [10:0] V_DISP_1018 = 11'd800;
-    localparam [10:0] V_TOTAL_1018 = 11'd823;
+    localparam         [     10:0] V_START    = V_SYNC + V_BACK;
+    localparam         [     10:0] V_END      = V_START + V_DISP;
+    localparam         [     10:0] V_TOTAL    = V_END + V_FRONT;
 
-    localparam [10:0] H_SYNC_4384 = 11'd128;
-    localparam [10:0] H_BACK_4384 = 11'd88;
-    localparam [10:0] H_DISP_4384 = 11'd800;
-    localparam [10:0] H_TOTAL_4384 = 11'd1056;
-    localparam [10:0] V_SYNC_4384 = 11'd2;
-    localparam [10:0] V_BACK_4384 = 11'd33;
-    localparam [10:0] V_DISP_4384 = 11'd480;
-    localparam [10:0] V_TOTAL_4384 = 11'd525;
-    // 当前使用的行时序参数
-    reg [10:0] h_sync;
-    reg [10:0] h_back;
-    reg [10:0] h_total;
-    // 当前使用的场时序参数
-    reg [10:0] v_sync;
-    reg [10:0] v_back;
-    reg [10:0] v_total;
-    // 行计数器（0 ~ h_total-1）
-    reg [10:0] h_cnt;
-    // 场计数器（0 ~ v_total-1）
-    reg [10:0] v_cnt;
+    // =========================================================================
+    // 像素节拍分频计数器与行/场扫描计数器
+    //   说明：
+    //   1. (h_cnt, v_cnt) 表示当前像素周期在 tick_pix 沿即将发射到 LCD 引脚的坐标
+    //   2. div_cnt == DIV_HALF 沿：lcd_clk 产生下降沿，屏幕在数据稳态中央锁存上一像素
+    //   3. div_cnt == DIV_LAST 沿：lcd_clk 产生上升沿，同步发射当前像素并推进坐标
+    //   4. 提前 2 拍（req_fire）寄存拉高 pixel_req，用户在下一拍（div_cnt == DIV_LAST）
+    //      提供 pixel_data，并在 tick_pix 沿被 lcd_rgb 同步锁存发射
+    // =========================================================================
+    reg  [DIV_W-1:0] div_cnt;
+    reg  [     10:0] h_cnt;
+    reg  [     10:0] v_cnt;
+    reg              first_frame_sent;
 
-    // data_req 比 lcd_de 提前两个像素时钟拉高，
-    // 便于显示模块在下一拍输出对应的 pixel_data。
-    wire active_line;  // 垂直有效显示区
-    wire active_pixel_req;  // 是否需要请求像素数据
+    wire             tick_pix = (div_cnt == DIV_LAST);
+    wire             tick_half = (div_cnt == DIV_HALF);
 
-    // RGB LCD 使用 DE 模式驱动，行场同步信号保持高电平。
-    assign lcd_hs = 1'b1;
-    assign lcd_vs = 1'b1;
-    assign lcd_bl = 1'b1;
-    assign lcd_clk = lcd_pclk;
+    wire             h_last = (h_cnt >= H_TOTAL - 11'd1);
+    wire             v_last = (v_cnt >= V_TOTAL - 11'd1);
+
+    wire [     10:0] h_next = h_last ? 11'd0 : (h_cnt + 11'd1);
+    wire [     10:0] v_next = h_last ? (v_last ? 11'd0 : (v_cnt + 11'd1)) : v_cnt;
+
+    wire             disp_active = (h_cnt >= H_START) && (h_cnt < H_END) && (v_cnt >= V_START) && (v_cnt < V_END);
+
+    wire             req_fire = (EFF_DIV == 2) ? tick_pix : (div_cnt == REQ_PRE);
+    wire [     10:0] req_h = (EFF_DIV == 2) ? h_next : h_cnt;
+    wire [     10:0] req_v = (EFF_DIV == 2) ? v_next : v_cnt;
+
+    wire             req_active = (req_h >= H_START) && (req_h < H_END) && (req_v >= V_START) && (req_v < V_END);
+
+    // 复位期间关闭背光，避免上电花屏；释放后由外部 bl_en 控制
+    assign lcd_bl  = rst_n ? bl_en : 1'b0;
     assign lcd_rst = rst_n;
-    assign lcd_rgb = lcd_de ? pixel_data : 16'd0;
 
-    assign active_line = (v_cnt >= v_sync + v_back) && (v_cnt < v_sync + v_back + v_disp);
-
-    assign active_pixel_req = (h_cnt >= h_sync + h_back - 11'd2)
-                           && (h_cnt <  h_sync + h_back + h_disp - 11'd2)
-                           && active_line;
-
-    always @(*) begin
-        // 未知 ID 默认使用 4.3 寸 800*480 时序 7084
-        case (lcd_id)
-            16'h7084: begin
-                h_sync  = H_SYNC_7084;
-                h_back  = H_BACK_7084;
-                h_disp  = H_DISP_7084;
-                h_total = H_TOTAL_7084;
-                v_sync  = V_SYNC_7084;
-                v_back  = V_BACK_7084;
-                v_disp  = V_DISP_7084;
-                v_total = V_TOTAL_7084;
-            end
-            16'h7016: begin
-                h_sync  = H_SYNC_7016;
-                h_back  = H_BACK_7016;
-                h_disp  = H_DISP_7016;
-                h_total = H_TOTAL_7016;
-                v_sync  = V_SYNC_7016;
-                v_back  = V_BACK_7016;
-                v_disp  = V_DISP_7016;
-                v_total = V_TOTAL_7016;
-            end
-            16'h1018: begin
-                h_sync  = H_SYNC_1018;
-                h_back  = H_BACK_1018;
-                h_disp  = H_DISP_1018;
-                h_total = H_TOTAL_1018;
-                v_sync  = V_SYNC_1018;
-                v_back  = V_BACK_1018;
-                v_disp  = V_DISP_1018;
-                v_total = V_TOTAL_1018;
-            end
-            16'h4384: begin
-                h_sync  = H_SYNC_4384;
-                h_back  = H_BACK_4384;
-                h_disp  = H_DISP_4384;
-                h_total = H_TOTAL_4384;
-                v_sync  = V_SYNC_4384;
-                v_back  = V_BACK_4384;
-                v_disp  = V_DISP_4384;
-                v_total = V_TOTAL_4384;
-            end
-            default: begin
-                h_sync  = H_SYNC_7084;
-                h_back  = H_BACK_7084;
-                h_disp  = H_DISP_7084;
-                h_total = H_TOTAL_7084;
-                v_sync  = V_SYNC_7084;
-                v_back  = V_BACK_7084;
-                v_disp  = V_DISP_7084;
-                v_total = V_TOTAL_7084;
-            end
-        endcase
-    end
-
-    // 输出当前请求的像素坐标。
-    always @(posedge lcd_pclk or negedge rst_n) begin
+    // 像素周期分频计数与物理时钟输出
+    always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            pixel_xpos <= 11'd0;
-        end else if (data_req) begin
-            pixel_xpos <= h_cnt + 11'd2 - h_sync - h_back;
+            div_cnt <= {DIV_W{1'b0}};
+            lcd_clk <= 1'b0;
+        end else if (tick_pix) begin
+            div_cnt <= {DIV_W{1'b0}};
+            lcd_clk <= 1'b1;
         end else begin
-            pixel_xpos <= 11'd0;
-        end
-    end
-
-    // 输出当前请求像素所在的行坐标。
-    always @(posedge lcd_pclk or negedge rst_n) begin
-        if (!rst_n) begin
-            pixel_ypos <= 11'd0;
-        end else if (active_line) begin
-            pixel_ypos <= v_cnt + 11'd1 - v_sync - v_back;
-        end else begin
-            pixel_ypos <= 11'd0;
-        end
-    end
-
-    // lcd_de 延后一拍，与寄存后的 pixel_data 对齐。
-    always @(posedge lcd_pclk or negedge rst_n) begin
-        if (!rst_n) begin
-            lcd_de <= 1'b0;
-        end else begin
-            lcd_de <= data_req;
-        end
-    end
-
-    // 提前请求当前有效显示区域内的像素数据。
-    always @(posedge lcd_pclk or negedge rst_n) begin
-        if (!rst_n) begin
-            data_req <= 1'b0;
-        end else begin
-            data_req <= active_pixel_req;
-        end
-    end
-
-    // 行计数器对一行内的像素时钟计数。
-    always @(posedge lcd_pclk or negedge rst_n) begin
-        if (!rst_n) h_cnt <= 11'd0;
-        else begin
-            if (h_cnt == h_total - 11'd1) h_cnt <= 11'd0;
-            else h_cnt <= h_cnt + 11'd1;
-        end
-    end
-
-    // 场计数器在每行结束时递增。
-    always @(posedge lcd_pclk or negedge rst_n) begin
-        if (!rst_n) v_cnt <= 11'd0;
-        else begin
-            if (h_cnt == h_total - 11'd1) begin
-                if (v_cnt == v_total - 11'd1) v_cnt <= 11'd0;
-                else v_cnt <= v_cnt + 11'd1;
+            div_cnt <= div_cnt + DIV_ONE;
+            if (tick_half) begin
+                lcd_clk <= 1'b0;
             end
+        end
+    end
+
+    // 行/场扫描计数器（每像素周期推进一次）
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            h_cnt <= 11'd0;
+            v_cnt <= 11'd0;
+        end else if (tick_pix) begin
+            h_cnt <= h_next;
+            v_cnt <= v_next;
+        end
+    end
+
+    // 帧起始脉冲（每帧一次，持续 1 个 clk 周期，位于消隐期起始）
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            first_frame_sent <= 1'b0;
+            frame_start      <= 1'b0;
+        end else if (!first_frame_sent) begin
+            first_frame_sent <= 1'b1;
+            frame_start      <= 1'b1;
+        end else if (tick_pix && h_last && v_last) begin
+            frame_start <= 1'b1;
+        end else begin
+            frame_start <= 1'b0;
+        end
+    end
+
+    // 用户像素请求与 0-based 坐标输出（严格同拍对齐，非请求期清零）
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            pixel_req <= 1'b0;
+            pixel_x   <= 11'd0;
+            pixel_y   <= 11'd0;
+        end else if (req_fire && req_active) begin
+            pixel_req <= 1'b1;
+            pixel_x   <= req_h - H_START;
+            pixel_y   <= req_v - V_START;
+        end else begin
+            pixel_req <= 1'b0;
+            pixel_x   <= 11'd0;
+            pixel_y   <= 11'd0;
+        end
+    end
+
+    // LCD 物理同步信号与 RGB565 数据寄存输出（与 lcd_clk 上升沿严格对齐）
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            lcd_de  <= 1'b0;
+            lcd_hs  <= 1'b1;
+            lcd_vs  <= 1'b1;
+            lcd_rgb <= 16'd0;
+        end else if (tick_pix) begin
+            lcd_de  <= disp_active;
+            lcd_hs  <= DE_MODE ? 1'b1 : ~(h_cnt < H_SYNC);
+            lcd_vs  <= DE_MODE ? 1'b1 : ~(v_cnt < V_SYNC);
+            lcd_rgb <= disp_active ? pixel_data : 16'd0;
         end
     end
 

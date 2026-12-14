@@ -275,8 +275,6 @@ set_global_assignment -name VERILOG_FILE ../rtl/drv/w25q16/flash_schedule_ctrl.v
 set_global_assignment -name VERILOG_FILE ../rtl/drv/w25q16/flash_cmd_ctrl.v
 set_global_assignment -name VERILOG_FILE ../rtl/drv/w25q16/w25q16_phy.v
 set_global_assignment -name VERILOG_FILE ../rtl/drv/w25q16/flash_top.v
-set_global_assignment -name VERILOG_FILE ../rtl/drv/lcd/clk_div.v
-set_global_assignment -name VERILOG_FILE ../rtl/drv/lcd/rd_id.v
 set_global_assignment -name VERILOG_FILE ../rtl/drv/lcd/lcd_driver.v
 set_global_assignment -name VERILOG_FILE ../rtl/drv/sdram/sdram_init.v
 set_global_assignment -name VERILOG_FILE ../rtl/drv/sdram/sdram_refresh.v
