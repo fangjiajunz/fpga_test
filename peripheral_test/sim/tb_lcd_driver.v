@@ -2,16 +2,16 @@
 
 // ==============================================================================
 // 模块名称 : tb_lcd_driver
-// 模块功能 : lcd_driver 与 lcd_colorbar 自检仿真平台
+// 模块功能 : lcd_driver 与 lcd_display 自检仿真平台
 //   1. 验证 DE_MODE=1, CLK_DIV=2 下 frame_start、pixel_req、0-based 坐标与像素对齐
 //   2. 验证 DE_MODE=0, CLK_DIV=4 下 HV 同步脉宽、4 分频占空比及严格单拍响应契约
-//   3. 验证 lcd_colorbar (lcd_driver + lcd_display) 五等分彩条输出与颜色定义
+//   3. 验证 lcd_display 五等分彩条输出与颜色定义
 //   4. 验证默认参数 (800x480 / ATK-4384) 实例化无异常
 //
 // 编译运行示例 (iverilog):
 //   iverilog -Wall -o tb_lcd_driver.vvp -s tb_lcd_driver \
 //       sim/tb_lcd_driver.v rtl/drv/lcd/lcd_driver.v \
-//       rtl/test/lcd_display.v rtl/test/lcd_colorbar.v
+//       rtl/test/lcd_display.v
 //   vvp tb_lcd_driver.vvp
 // ==============================================================================
 
@@ -327,7 +327,7 @@ module tb_lcd_driver;
     end
 
     // =========================================================================
-    // DUT 3: lcd_colorbar 联调 (H_DISP=10, V_DISP=2，校验 5 等分彩条颜色)
+    // DUT 3: lcd_display 联调 (H_DISP=10, V_DISP=2，校验 5 等分彩条颜色)
     // =========================================================================
     localparam [15:0] COLOR_WHITE = 16'b11111_111111_11111;
     localparam [15:0] COLOR_BLACK = 16'b00000_000000_00000;
@@ -343,7 +343,7 @@ module tb_lcd_driver;
     wire        cb_lcd_vs;
     wire [15:0] cb_lcd_rgb;
 
-    lcd_colorbar #(
+    lcd_display #(
         .CLK_DIV(2),
         .H_SYNC (11'd2),
         .H_BACK (11'd2),
@@ -354,7 +354,7 @@ module tb_lcd_driver;
         .V_DISP (11'd2),
         .V_FRONT(11'd1),
         .DE_MODE(1'b1)
-    ) u_colorbar (
+    ) u_lcd_display (
         .clk    (clk),
         .rst_n  (rst_n),
         .lcd_bl (cb_lcd_bl),
@@ -435,7 +435,7 @@ module tb_lcd_driver;
                  de_disp_frames, de_frame_cnt, de_req_cnt, de_disp_cnt);
         $display("DUT2 (DE_MODE=0, CLK_DIV=4): frames=%0d, disp_pix=%0d, hs_low=%0d, vs_low=%0d",
                  hv_frames_done, hv_disp_cnt, hv_hs_low_cnt, hv_vs_low_cnt);
-        $display("DUT3 (lcd_colorbar 10x2)   : disp_pix=%0d", cb_disp_cnt);
+        $display("DUT3 (lcd_display 10x2)    : disp_pix=%0d", cb_disp_cnt);
 
         if (de_frame_cnt < 2) fail_msg("DUT1 frame_start count < 2");
         if (de_disp_cnt < 2 * DE_FRAME_PIX) fail_msg("DUT1 displayed pixels too few");

@@ -288,7 +288,6 @@ set_global_assignment -name VERILOG_FILE ../rtl/test/flash_test_app.v
 set_global_assignment -name VERILOG_FILE ../rtl/test/sdram_test_app.v
 set_global_assignment -name VERILOG_FILE ../rtl/test/sdram_report_app.v
 set_global_assignment -name VERILOG_FILE ../rtl/test/lcd_display.v
-set_global_assignment -name VERILOG_FILE ../rtl/test/lcd_colorbar.v
 set_global_assignment -name SDC_FILE system.sdc
 set_global_assignment -name QIP_FILE ipcore/fifo_ip/fifo_8x64.qip
 set_global_assignment -name QIP_FILE ipcore/fifo_ip/async_fifo_16x512.qip

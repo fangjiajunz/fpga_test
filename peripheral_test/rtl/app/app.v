@@ -48,7 +48,16 @@ module app #(
     output wire [ 1:0] sdram_ba,
     output wire [12:0] sdram_addr,
     output wire [ 1:0] sdram_dqm,
-    inout  wire [15:0] sdram_data
+    inout  wire [15:0] sdram_data,
+
+    // RGB TFT-LCD 物理接口
+    output wire        lcd_bl,
+    output wire        lcd_clk,
+    output wire        lcd_rst,
+    output wire        lcd_de,
+    output wire        lcd_hs,
+    output wire        lcd_vs,
+    output wire [15:0] lcd_rgb
 );
 
     // ================================================================
@@ -179,7 +188,22 @@ module app #(
     );
 
     // ================================================================
-    // 6. Flash 未使用，保持片选无效，SPI 时钟空闲。
+    // 6. RGB TFT-LCD 彩条显示测试
+    // ================================================================
+    lcd_display u_lcd_display (
+        .clk    (sys_clk),
+        .rst_n  (rst_n_sys),
+        .lcd_bl (lcd_bl),
+        .lcd_clk(lcd_clk),
+        .lcd_rst(lcd_rst),
+        .lcd_de (lcd_de),
+        .lcd_hs (lcd_hs),
+        .lcd_vs (lcd_vs),
+        .lcd_rgb(lcd_rgb)
+    );
+
+    // ================================================================
+    // 7. Flash 未使用，保持片选无效，SPI 时钟空闲。
     assign spi_cs_n = 1'b1;
     assign spi_sclk = 1'b0;
     assign spi_mosi = 1'b0;
@@ -190,7 +214,7 @@ module app #(
     assign iic_sda = 1'bz;
 
     // ================================================================
-    // 7. 上电显示系统状态。有效 LED 命令接管显示，key[0] 恢复状态显示。
+    // 8. 上电显示系统状态。有效 LED 命令接管显示，key[0] 恢复状态显示。
     reg show_uart_led;
     reg uart_error;
     always @(posedge sys_clk or negedge rst_n_sys) begin

@@ -12,7 +12,7 @@
   - `protocol/`：通信协议解析，`decode.v`。
   - `bus/`：通用通信总线与接口控制器，含 `uart/`、`spi/`、`i2c/`（不绑定具体外部芯片）。
   - `drv/`：外部芯片与板载器件驱动，含 `at24/`、`w25q16/`、`sdram/`、`lcd/`、`seg_led/`。
-  - `test/`：自检与演示测试用模块，如 `flash_test_app.v`、`sdram_test_app.v`、`sdram_report_app.v`、`fifo_test.v`、`lcd_colorbar.v`、`lcd_display.v`。
+  - `test/`：自检与演示测试用模块，如 `flash_test_app.v`、`sdram_test_app.v`、`sdram_report_app.v`、`fifo_test.v`、`lcd_display.v`。
 - `peripheral_test/sim/`：测试平台，`tb_top_uart_tx.v`、`tb_temp.v`。
 - `peripheral_test/tools/`：编译、下载、固化、清理、建工程脚本。
 - `peripheral_test/doc/`：开发板 IO 引脚分配表等硬件资料。

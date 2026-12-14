@@ -43,7 +43,16 @@ module top #(
     output wire [ 1:0] sdram_ba,     // SDRAM Bank 地址
     output wire [12:0] sdram_addr,   // SDRAM 行/列地址
     output wire [ 1:0] sdram_dqm,    // SDRAM 数据掩码
-    inout  wire [15:0] sdram_data    // SDRAM 双向数据总线
+    inout  wire [15:0] sdram_data,   // SDRAM 双向数据总线
+
+    // RGB TFT-LCD 物理引脚
+    output wire        lcd_bl,       // LCD 背光控制
+    output wire        lcd_clk,      // LCD 像素时钟
+    output wire        lcd_rst,      // LCD 复位 (低有效)
+    output wire        lcd_de,       // LCD 数据使能
+    output wire        lcd_hs,       // LCD 行同步
+    output wire        lcd_vs,       // LCD 场同步
+    output wire [15:0] lcd_rgb       // LCD RGB565 数据
 );
 
     // ================================================================
@@ -115,7 +124,15 @@ module top #(
         .sdram_ba      (sdram_ba),
         .sdram_addr    (sdram_addr),
         .sdram_dqm     (sdram_dqm),
-        .sdram_data    (sdram_data)
+        .sdram_data    (sdram_data),
+
+        .lcd_bl        (lcd_bl),
+        .lcd_clk       (lcd_clk),
+        .lcd_rst       (lcd_rst),
+        .lcd_de        (lcd_de),
+        .lcd_hs        (lcd_hs),
+        .lcd_vs        (lcd_vs),
+        .lcd_rgb       (lcd_rgb)
     );
 
 endmodule
