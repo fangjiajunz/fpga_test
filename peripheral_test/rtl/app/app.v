@@ -199,7 +199,8 @@ module app #(
         .lcd_de (lcd_de),
         .lcd_hs (lcd_hs),
         .lcd_vs (lcd_vs),
-        .lcd_rgb(lcd_rgb)
+        .lcd_rgb(lcd_rgb),
+        .rxd    (uart_rxd)
     );
 
     // ================================================================

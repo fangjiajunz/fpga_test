@@ -8,19 +8,19 @@
 // ==============================================================================
 
 module lcd_display #(
-    parameter integer CLK_DIV = 2,
-    parameter [10:0]  H_SYNC  = 11'd128,
-    parameter [10:0]  H_BACK  = 11'd88,
-    parameter [10:0]  H_DISP  = 11'd800,
-    parameter [10:0]  H_FRONT = 11'd40,
-    parameter [10:0]  V_SYNC  = 11'd2,
-    parameter [10:0]  V_BACK  = 11'd33,
-    parameter [10:0]  V_DISP  = 11'd480,
-    parameter [10:0]  V_FRONT = 11'd10,
-    parameter         DE_MODE = 1'b1
+    parameter integer        CLK_DIV = 2,
+    parameter         [10:0] H_SYNC  = 11'd128,
+    parameter         [10:0] H_BACK  = 11'd88,
+    parameter         [10:0] H_DISP  = 11'd800,
+    parameter         [10:0] H_FRONT = 11'd40,
+    parameter         [10:0] V_SYNC  = 11'd2,
+    parameter         [10:0] V_BACK  = 11'd33,
+    parameter         [10:0] V_DISP  = 11'd480,
+    parameter         [10:0] V_FRONT = 11'd10,
+    parameter                DE_MODE = 1'b1
 ) (
-    input  wire        clk,      // 50MHz 系统时钟
-    input  wire        rst_n,    // 全局复位，低有效
+    input wire clk,   // 50MHz 系统时钟
+    input wire rst_n, // 全局复位，低有效
 
     output wire        lcd_bl,   // 背光控制
     output wire        lcd_clk,  // 像素时钟
@@ -28,15 +28,35 @@ module lcd_display #(
     output wire        lcd_de,   // 数据使能
     output wire        lcd_hs,   // 行同步
     output wire        lcd_vs,   // 场同步
-    output wire [15:0] lcd_rgb   // RGB565 数据
-);
+    output wire [15:0] lcd_rgb,  // RGB565 数据
 
+    input wire rxd
+
+);
+    wire [7:0] rx_raw_data;
+    wire       rx_raw_valid;
+    wire       rx_raw_frame_err;
+
+    uart_rx #(
+        .FIFO_EA (8),
+        .UART_BPS(1000000)
+    ) u_uart_rx (
+        .clk           (clk),
+        .rst_n         (rst_n),
+        .i_uart_rx     (rxd),
+        .o_tready      (1'b1),
+        .o_tvalid      (rx_raw_valid),
+        .o_tdata       (rx_raw_data),
+        .o_frame_error (rx_raw_frame_err),
+        .o_parity_error(),
+        .o_overflow    ()
+    );
     // RGB565 测试色
     localparam [15:0] COLOR_WHITE = 16'b11111_111111_11111;
     localparam [15:0] COLOR_BLACK = 16'b00000_000000_00000;
-    localparam [15:0] COLOR_RED   = 16'b11111_000000_00000;
+    localparam [15:0] COLOR_RED = 16'b11111_000000_00000;
     localparam [15:0] COLOR_GREEN = 16'b00000_111111_00000;
-    localparam [15:0] COLOR_BLUE  = 16'b00000_000000_11111;
+    localparam [15:0] COLOR_BLUE = 16'b00000_000000_11111;
 
     // 编译期常量分割，避免综合出除法器
     localparam [10:0] BAR_W1 = H_DISP / 11'd5;
@@ -44,10 +64,16 @@ module lcd_display #(
     localparam [10:0] BAR_W3 = BAR_W1 * 11'd3;
     localparam [10:0] BAR_W4 = BAR_W1 * 11'd4;
 
+
+    reg  [ 7:0] rx_color_byte1;
+    reg  [ 7:0] rx_color_byte2;
+
     wire        pixel_req;
     wire [10:0] pixel_x;
     wire [10:0] pixel_y;
-    reg  [15:0] pixel_data;
+    reg  [15:0] rx_color;
+    wire [15:0] pixel_data = rx_color;
+
 
     lcd_driver #(
         .CLK_DIV(CLK_DIV),
@@ -61,9 +87,9 @@ module lcd_display #(
         .V_FRONT(V_FRONT),
         .DE_MODE(DE_MODE)
     ) u_lcd_driver (
-        .clk        (clk),
-        .rst_n      (rst_n),
-        .bl_en      (1'b1),
+        .clk  (clk),
+        .rst_n(rst_n),
+        .bl_en(1'b1),
 
         .frame_start(),
         .pixel_req  (pixel_req),
@@ -71,34 +97,36 @@ module lcd_display #(
         .pixel_y    (pixel_y),
         .pixel_data (pixel_data),
 
-        .lcd_bl     (lcd_bl),
-        .lcd_clk    (lcd_clk),
-        .lcd_rst    (lcd_rst),
-        .lcd_de     (lcd_de),
-        .lcd_hs     (lcd_hs),
-        .lcd_vs     (lcd_vs),
-        .lcd_rgb    (lcd_rgb)
+        .lcd_bl (lcd_bl),
+        .lcd_clk(lcd_clk),
+        .lcd_rst(lcd_rst),
+        .lcd_de (lcd_de),
+        .lcd_hs (lcd_hs),
+        .lcd_vs (lcd_vs),
+        .lcd_rgb(lcd_rgb)
     );
 
-    // 在 pixel_req 有效时根据 pixel_x 生成竖向 5 等分彩条（下一拍输出给 lcd_driver）
+
+    reg [7:0] rx_hi_buf;
+
+    reg       data_count;
+
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            pixel_data <= COLOR_BLACK;
-        end else if (pixel_req) begin
-            if (pixel_y >= V_DISP) begin
-                pixel_data <= COLOR_BLACK;
-            end else if (pixel_x < BAR_W1) begin
-                pixel_data <= COLOR_WHITE;
-            end else if (pixel_x < BAR_W2) begin
-                pixel_data <= COLOR_BLACK;
-            end else if (pixel_x < BAR_W3) begin
-                pixel_data <= COLOR_RED;
-            end else if (pixel_x < BAR_W4) begin
-                pixel_data <= COLOR_GREEN;
+            rx_hi_buf  <= 8'hFF;
+            rx_color   <= COLOR_WHITE;
+            data_count <= 1'b0;
+        end else if (rx_raw_valid && !rx_raw_frame_err) begin
+            if (!data_count) begin
+                rx_hi_buf  <= rx_raw_data;
+                data_count <= 1'b1;
             end else begin
-                pixel_data <= COLOR_BLUE;
+                rx_color   <= {rx_hi_buf, rx_raw_data};
+                data_count <= 1'b0;
             end
         end
     end
+
+
 
 endmodule
