@@ -63,8 +63,10 @@ module app #(
     // ================================================================
     // 1. 板载按键消抖
     // key[0]: 恢复系统状态显示
+    // key[1]: 复位显存写地址与半像素对齐状态
     // ================================================================
     wire btn_edge_0;
+    wire btn_edge_1;
 
     ax_debounce #(
         .CLK_FREQ   (CLK_FREQ),
@@ -75,6 +77,17 @@ module app #(
         .btn_in   (key[0]),
         .btn_out  (),
         .btn_edge (btn_edge_0)
+    );
+
+    ax_debounce #(
+        .CLK_FREQ   (CLK_FREQ),
+        .DEBOUNCE_MS(20)
+    ) u_ax_debounce_1 (
+        .sys_clk  (sys_clk),
+        .sys_rst_n(rst_n_sys),
+        .btn_in   (key[1]),
+        .btn_out  (),
+        .btn_edge (btn_edge_1)
     );
 
     // ================================================================
@@ -161,20 +174,86 @@ module app #(
         .led           (app_led)
     );
 
-    // 5. 保留 SDRAM 初始化与刷新，当前没有存储业务发起读写。
-    wire sdram_init_done;
-    sdram_fifo_top u_sdram_fifo_top (
+    // ================================================================
+    // 5. 串口接收 16-bit RGB565 像素 (1000000bps) -> SDRAM 单缓冲显存 -> LCD 刷屏
+    // ================================================================
+    wire [7:0] lcd_uart_data;
+    wire       lcd_uart_valid;
+    wire       lcd_uart_frame_err;
+
+    uart_rx #(
+        .CLK_FREQ(CLK_FREQ),
+        .UART_BPS(1000000),
+        .FIFO_EA (8)
+    ) u_lcd_uart_rx (
+        .clk           (sys_clk),
+        .rst_n         (rst_n_sys),
+        .i_uart_rx     (uart_rxd),
+        .o_tready      (1'b1),
+        .o_tvalid      (lcd_uart_valid),
+        .o_tdata       (lcd_uart_data),
+        .o_frame_error (lcd_uart_frame_err),
+        .o_parity_error(),
+        .o_overflow    ()
+    );
+
+    reg        vram_wr_en;
+    reg [15:0] vram_wr_data;
+    reg [ 7:0] vram_hi_buf;
+    reg        vram_byte_half;
+    reg        lcd_uart_err_seen;
+
+    wire       sdram_init_done;
+    wire       vram_wr_full;
+    wire       vram_rd_underflow;
+
+    always @(posedge sys_clk or negedge rst_n_sys) begin
+        if (!rst_n_sys) begin
+            vram_wr_en        <= 1'b0;
+            vram_wr_data      <= 16'd0;
+            vram_hi_buf       <= 8'd0;
+            vram_byte_half    <= 1'b0;
+            lcd_uart_err_seen <= 1'b0;
+        end else begin
+            vram_wr_en <= 1'b0;
+            if (btn_edge_1) begin
+                vram_byte_half    <= 1'b0;
+                lcd_uart_err_seen <= 1'b0;
+            end else if (lcd_uart_valid) begin
+                if (lcd_uart_frame_err) begin
+                    vram_byte_half    <= 1'b0;
+                    lcd_uart_err_seen <= 1'b1;
+                end else if (!vram_byte_half) begin
+                    vram_hi_buf    <= lcd_uart_data;
+                    vram_byte_half <= 1'b1;
+                end else begin
+                    vram_wr_data   <= {vram_hi_buf, lcd_uart_data};
+                    vram_wr_en     <= 1'b1;
+                    vram_byte_half <= 1'b0;
+                end
+            end
+        end
+    end
+
+    wire        lcd_frame_start;
+    wire        lcd_pixel_req;
+    wire [15:0] lcd_pixel_data;
+
+    sdram_vram_top u_sdram_vram_top (
         .ref_clk     (clk_100m),
         .out_clk     (clk_100m_shift),
         .rst_n       (rst_n_100m),
         .init_done   (sdram_init_done),
         .user_wr_clk (sys_clk),
-        .user_wr_en  (1'b0),
-        .user_wr_data(16'd0),
-        .user_wr_last(1'b0),
-        .user_wr_keep(2'b11),
+        .user_wr_en  (vram_wr_en),
+        .user_wr_data(vram_wr_data),
+        .user_wr_sof (btn_edge_1),
+        .user_wr_full(vram_wr_full),
         .user_rd_clk (sys_clk),
-        .user_rd_en  (1'b0),
+        .frame_start (lcd_frame_start),
+        .pixel_req   (lcd_pixel_req),
+        .pixel_data  (lcd_pixel_data),
+        .rd_underflow(vram_rd_underflow),
         .sdram_clk   (sdram_clk),
         .sdram_cke   (sdram_cke),
         .sdram_cs_n  (sdram_cs_n),
@@ -188,19 +267,24 @@ module app #(
     );
 
     // ================================================================
-    // 6. RGB TFT-LCD 彩条显示测试
+    // 6. RGB TFT-LCD 显存刷屏驱动
     // ================================================================
-    lcd_display u_lcd_display (
-        .clk    (sys_clk),
-        .rst_n  (rst_n_sys),
-        .lcd_bl (lcd_bl),
-        .lcd_clk(lcd_clk),
-        .lcd_rst(lcd_rst),
-        .lcd_de (lcd_de),
-        .lcd_hs (lcd_hs),
-        .lcd_vs (lcd_vs),
-        .lcd_rgb(lcd_rgb),
-        .rxd    (uart_rxd)
+    lcd_driver u_lcd_driver (
+        .clk        (sys_clk),
+        .rst_n      (rst_n_sys),
+        .bl_en      (sdram_init_done),
+        .frame_start(lcd_frame_start),
+        .pixel_req  (lcd_pixel_req),
+        .pixel_x    (),
+        .pixel_y    (),
+        .pixel_data (lcd_pixel_data),
+        .lcd_bl     (lcd_bl),
+        .lcd_clk    (lcd_clk),
+        .lcd_rst    (lcd_rst),
+        .lcd_de     (lcd_de),
+        .lcd_hs     (lcd_hs),
+        .lcd_vs     (lcd_vs),
+        .lcd_rgb    (lcd_rgb)
     );
 
     // ================================================================
@@ -231,5 +315,12 @@ module app #(
         end
     end
 
-    assign led = show_uart_led ? app_led : {uart_error, 2'b00, pll_locked && sdram_init_done};
+    reg vram_underflow_seen;
+    always @(posedge sys_clk or negedge rst_n_sys) begin
+        if (!rst_n_sys) vram_underflow_seen <= 1'b0;
+        else if (btn_edge_1) vram_underflow_seen <= 1'b0;
+        else if (vram_rd_underflow) vram_underflow_seen <= 1'b1;
+    end
+
+    assign led = show_uart_led ? app_led : {uart_error, lcd_uart_err_seen, vram_underflow_seen, pll_locked && sdram_init_done};
 endmodule

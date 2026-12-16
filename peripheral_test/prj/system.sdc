@@ -27,8 +27,8 @@ set_output_delay -clock sdram_ck_pin -min [expr {-0.800 - $wr_skew}] $sdr_out
 set_input_delay -clock sdram_ck_pin -max [expr {5.000 + $rd_flight_max}] $dq
 set_input_delay -clock sdram_ck_pin -min [expr {3.000 + $rd_flight_min}] $dq
 # c1 leads c0 by 2.083 ns. The next c0 edge samples the PREVIOUS word.
-# With READ at c0 cycle 0, CL3 launches word 0 at 37.917 ns; PHY captures
-# at 50 ns, rd_ack transfers that registered word at 60 ns. Check setup
+# With READ at c0 cycle 0, CL3 launches word 0 after T2 (27.917 ns); PHY captures
+# at 40 ns, rd_ack transfers that registered word at 50 ns. Check setup
 # at +12.083 ns and hold at +2.083 ns; this is not a CL3 timing waiver.
 set_multicycle_path -setup -end 2 -from $dq -to [get_clocks {u_pll_100m|altpll_component|auto_generated|pll1|clk[0]}]
 # Keep the default hold multiplier (0). A hold multiplier of 1 here would

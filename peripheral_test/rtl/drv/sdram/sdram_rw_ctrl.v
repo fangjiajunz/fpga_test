@@ -195,8 +195,9 @@ module sdram_rw_ctrl #(
             rd_ack  <= 1'b0;
             rw_done <= 1'b0;
         end else begin
-            // 读响应：在 W_RD 期间从 SDRAM 接收有效数据打入读 FIFO (提前对齐首个突发数据)
-            rd_ack <= (state == `W_RD && cnt_clk < cur_len);
+            // 读响应：在进入 W_RD 的边沿 PHY 锁存 DOUT0，同步拉高 rd_ack 持续 cur_len 拍
+            rd_ack <= (state == `W_CL && next_state == `W_RD) ||
+                      (state == `W_RD && cnt_clk < cur_len - 10'd1);
 
             // 操作完成指示脉冲
             rw_done <= (state == `W_TRP && next_state == `W_IDLE);
