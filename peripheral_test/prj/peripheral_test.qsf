@@ -255,6 +255,7 @@ set_global_assignment -name VERILOG_FILE ../rtl/app/uart_echo_app.v
 set_global_assignment -name SEARCH_PATH ../rtl/protocol
 set_global_assignment -name VERILOG_FILE ../rtl/app/uart_tx_arbiter.v
 set_global_assignment -name VERILOG_FILE ../rtl/app/sdram_vram_top.v
+set_global_assignment -name VERILOG_FILE ../rtl/app/uart_lcd_app.v
 set_global_assignment -name VERILOG_FILE ../rtl/common/rst_sync.v
 set_global_assignment -name VERILOG_FILE ../rtl/common/counter_mod_n.v
 set_global_assignment -name VERILOG_FILE ../rtl/common/async_fifo_wrapper.v
