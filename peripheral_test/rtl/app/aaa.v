@@ -146,6 +146,8 @@ module aaa #(
     wire        rd_ack;
     wire [15:0] rd_data;
 
+
+
     sdram_top #(
         .CLK_FREQ_MHZ  (CLK_FREQ_MHZ),
         .WAIT_200US_MAX(WAIT_200US_MAX)
@@ -187,6 +189,10 @@ module aaa #(
     wire [8:0] wr_fifo_rdusedw;
     wire       user_wr_full = !init_done_50m || wr_fifo_almost_full;
 
+
+    assign wr_req = !wr_fifo_empty && (wr_fifo_rdusedw >= 9'd4);
+
+
     rst_sync u_init_done_50m (
         .clk        (sys_clk),
         .async_rst_n(rst_n_50m),
@@ -204,7 +210,7 @@ module aaa #(
         .wr_clk         (sys_clk),
         .wr_rst_n       (),
         .wr_en          (vram_wr_en && !user_wr_full),
-        .wr_data        (vram_wr_data),  // 串口过来的拼接之后的16位数据
+        .wr_data        (vram_wr_data),                 // 串口过来的拼接之后的16位数据
         .wr_full        (),
         .wr_almost_full (wr_fifo_almost_full),
         .wr_usedw       (),
