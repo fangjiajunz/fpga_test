@@ -190,7 +190,43 @@ module aaa #(
     wire       user_wr_full = !init_done_50m || wr_fifo_almost_full;
 
 
-    assign wr_req = !wr_fifo_empty && (wr_fifo_rdusedw >= 9'd4);
+    localparam [23:0] WR_END_ADDR = BASE_ADDR + TOTAL_PIXELS[23:0] - {14'd0, WR_BURST_LEN};
+    localparam [1:0] S_IDLE = 2'd0, S_WRITE = 2'd1, S_READ = 2'd2;
+
+    reg [1:0] state;
+
+    wire can_start = (state == S_IDLE) && init_done && !rw_busy;
+    wire can_write = !wr_fifo_empty && (wr_fifo_rdusedw >= WR_BURST_LEN[8:0]);
+
+    assign wr_req = can_start && can_write;
+    assign rd_req = 1'b0;
+
+    always @(posedge clk_100m or negedge rst_n_100m) begin
+        if (!rst_n_100m) begin
+            state      <= S_IDLE;
+            wr_addr    <= BASE_ADDR;
+            rd_addr    <= BASE_ADDR;
+            rd_pix_rem <= TOTAL_PIXELS[19:0];
+            cur_rd_len <= RD_BURST_LEN;
+        end else begin
+            case (state)
+                S_IDLE: begin
+                    if (wr_req) begin
+                        state <= S_WRITE;
+                    end
+                end
+
+                S_WRITE: begin
+                    if (rw_done) begin
+                        state   <= S_IDLE;
+                        wr_addr <= (wr_addr >= WR_END_ADDR) ? BASE_ADDR : (wr_addr + {14'd0, WR_BURST_LEN});
+                    end
+                end
+
+                default: state <= S_IDLE;
+            endcase
+        end
+    end
 
 
     rst_sync u_init_done_50m (
