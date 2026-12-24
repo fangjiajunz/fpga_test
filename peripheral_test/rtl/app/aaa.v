@@ -128,25 +128,30 @@ module aaa #(
     end
 
     // ================================================================
-    // 3. SDRAM 底层物理控制器 (100MHz 域)
+    // 3. SDRAM 底层物理控制器 (100MHz 域，单命令通道 valid/ready 握手)
     // ================================================================
+    localparam [ 9:0] WR_BURST_LEN = 10'd4;
+    localparam [23:0] WR_END_ADDR  = BASE_ADDR + TOTAL_PIXELS[23:0] - {14'd0, WR_BURST_LEN};
+
+    // synthesis translate_off
+    initial begin
+        if (BASE_ADDR[1:0] != 0 || TOTAL_PIXELS <= 0 || TOTAL_PIXELS % 4 != 0 ||
+            TOTAL_PIXELS > 16777216 - BASE_ADDR)
+            $fatal(1, "Invalid SDRAM frame: base=%h pixels=%d", BASE_ADDR, TOTAL_PIXELS);
+    end
+    // synthesis translate_on
+
     wire        init_done;
     reg  [23:0] wr_addr;
-    reg  [23:0] rd_addr;
-    reg  [19:0] rd_pix_rem;
-    reg  [ 9:0] cur_rd_len;
-    wire        rw_busy;
-    wire        rw_done;
-    wire        wr_req;
-    wire        rd_req;
-
-    localparam [9:0] WR_BURST_LEN = 10'd4;
-    wire        wr_ack;
+    wire        cmd_valid;
+    wire        cmd_ready;
+    wire        cmd_wr;
+    wire [23:0] cmd_addr;
+    wire [ 9:0] cmd_len;
+    wire        wr_ready;
     wire [15:0] wr_data;
-    wire        rd_ack;
+    wire        rd_valid;
     wire [15:0] rd_data;
-
-
 
     sdram_top #(
         .CLK_FREQ_MHZ  (CLK_FREQ_MHZ),
@@ -156,17 +161,16 @@ module aaa #(
         .out_clk    (clk_100m_shift),
         .rst_n      (rst_n_100m),
         .init_done  (init_done),
-        .rw_busy    (rw_busy),
-        .rw_done    (rw_done),
-        .wr_req     (wr_req),
-        .wr_addr    (wr_addr),
-        .wr_ack     (wr_ack),
-        .wr_len     (WR_BURST_LEN),
+        .rw_busy    (),
+        .rw_done    (),
+        .cmd_valid  (cmd_valid),
+        .cmd_ready  (cmd_ready),
+        .cmd_wr     (cmd_wr),
+        .cmd_addr   (cmd_addr),
+        .cmd_len    (cmd_len),
         .wr_data    (wr_data),
-        .rd_req     (rd_req),
-        .rd_addr    (rd_addr),
-        .rd_ack     (rd_ack),
-        .rd_len     (cur_rd_len),
+        .wr_ready   (wr_ready),
+        .rd_valid   (rd_valid),
         .rd_data    (rd_data),
         .sdram_clk  (sdram_clk),
         .sdram_cke  (sdram_cke),
@@ -181,7 +185,7 @@ module aaa #(
     );
 
     // ================================================================
-    // 4. 写侧异步 FIFO (50MHz -> 100MHz)
+    // 4. 写侧异步 FIFO (50MHz -> 100MHz) 与写命令握手
     // ================================================================
     wire       init_done_50m;
     wire       wr_fifo_almost_full;
@@ -189,45 +193,22 @@ module aaa #(
     wire [8:0] wr_fifo_rdusedw;
     wire       user_wr_full = !init_done_50m || wr_fifo_almost_full;
 
-
-    localparam [23:0] WR_END_ADDR = BASE_ADDR + TOTAL_PIXELS[23:0] - {14'd0, WR_BURST_LEN};
-    localparam [1:0] S_IDLE = 2'd0, S_WRITE = 2'd1, S_READ = 2'd2;
-
-    reg [1:0] state;
-
-    wire can_start = (state == S_IDLE) && init_done && !rw_busy;
     wire can_write = !wr_fifo_empty && (wr_fifo_rdusedw >= WR_BURST_LEN[8:0]);
 
-    assign wr_req = can_start && can_write;
-    assign rd_req = 1'b0;
+    // 控制器独立产生就绪信号，仅在空闲时发令，避免重复计算在途突发的数据。
+    assign cmd_valid = cmd_ready && can_write;
+    assign cmd_wr    = 1'b1;
+    assign cmd_addr  = wr_addr;
+    assign cmd_len   = WR_BURST_LEN;
 
+    // 握手成功 (cmd_valid && cmd_ready) 当拍推进写地址，不再需要状态机挡拍
     always @(posedge clk_100m or negedge rst_n_100m) begin
         if (!rst_n_100m) begin
-            state      <= S_IDLE;
-            wr_addr    <= BASE_ADDR;
-            rd_addr    <= BASE_ADDR;
-            rd_pix_rem <= TOTAL_PIXELS[19:0];
-            cur_rd_len <= RD_BURST_LEN;
-        end else begin
-            case (state)
-                S_IDLE: begin
-                    if (wr_req) begin
-                        state <= S_WRITE;
-                    end
-                end
-
-                S_WRITE: begin
-                    if (rw_done) begin
-                        state   <= S_IDLE;
-                        wr_addr <= (wr_addr >= WR_END_ADDR) ? BASE_ADDR : (wr_addr + {14'd0, WR_BURST_LEN});
-                    end
-                end
-
-                default: state <= S_IDLE;
-            endcase
+            wr_addr <= BASE_ADDR;
+        end else if (cmd_valid && cmd_ready && cmd_wr) begin
+            wr_addr <= (wr_addr >= WR_END_ADDR) ? BASE_ADDR : (wr_addr + {14'd0, WR_BURST_LEN});
         end
     end
-
 
     rst_sync u_init_done_50m (
         .clk        (sys_clk),
@@ -253,7 +234,7 @@ module aaa #(
         .wr_burst_ready (),
         .rd_clk         (clk_100m),
         .rd_rst_n       (),
-        .rd_en          (wr_ack),
+        .rd_en          (wr_ready),
         .rd_data        (wr_data),
         .rd_empty       (wr_fifo_empty),
         .rd_almost_empty(),

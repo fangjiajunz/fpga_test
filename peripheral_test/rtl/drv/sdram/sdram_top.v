@@ -14,16 +14,15 @@ module sdram_top #(
     input  wire        out_clk,    // SDRAM 物理芯片时钟 (带相位偏移，如 100MHz -75°)
     input  wire        rst_n,      // 系统复位 (低电平有效)
 
-    // 用户突发读写接口 (无 FIFO 原生接口)
-    input  wire        wr_req,     // 突发写请求
-    input  wire        rd_req,     // 突发读请求
-    input  wire [23:0] wr_addr,    // 突发写线性起始地址 [Bank 2位, Row 13位, Col 9位]
-    input  wire [23:0] rd_addr,    // 突发读线性起始地址
-    input  wire [ 9:0] wr_len,     // 突发写数据长度
-    input  wire [ 9:0] rd_len,     // 突发读数据长度
-    input  wire [15:0] wr_data,    // 写入数据输入
-    output wire        wr_ack,     // 写应答信号 (指示从数据源拉取下一拍数据)
-    output wire        rd_ack,     // 读有效信号 (指示当前读数据有效)
+    // 用户突发读写接口 (单命令通道 valid/ready 握手)
+    input  wire        cmd_valid,  // 突发命令有效
+    output wire        cmd_ready,  // 控制器就绪 (cmd_valid && cmd_ready 上升沿受理命令)
+    input  wire        cmd_wr,     // 操作方向 (1: 突发写; 0: 突发读)
+    input  wire [23:0] cmd_addr,   // 线性起始地址 [Bank 2位, Row 13位, Col 9位]
+    input  wire [ 9:0] cmd_len,    // 以字计，写至少 2 字，读至少 CL+1 字，不跨 512 字行
+    input  wire [15:0] wr_data,    // 写入数据输入 (Show-Ahead)
+    output wire        wr_ready,   // 写数据消费应答 (高有效，每拍取走 1 字)
+    output wire        rd_valid,   // 读数据有效标志 (高有效，每拍输出 1 字)
     output wire [15:0] rd_data,    // 读出数据输出
     output wire        rw_busy,    // 控制器忙标志
     output wire        rw_done,    // 单次突发读写完成脉冲
@@ -127,7 +126,7 @@ module sdram_top #(
         .ref_done       (ref_done)
     );
 
-    // 3. SDRAM 突发读写控制器 (状态机管理、读写交替优先级调度、突发握手)
+    // 3. SDRAM 突发读写控制器 (单命令通道 valid/ready 握手与物理时序)
     sdram_rw_ctrl #(
         .CLK_FREQ_MHZ   (CLK_FREQ_MHZ),
         .TRCD_CLK       (TRCD_CLK),
@@ -138,14 +137,13 @@ module sdram_top #(
         .clk            (ref_clk),
         .rst_n          (rst_n),
         .init_done      (init_done),
-        .wr_req         (wr_req),
-        .rd_req         (rd_req),
-        .wr_addr        (wr_addr),
-        .rd_addr        (rd_addr),
-        .wr_len         (wr_len),
-        .rd_len         (rd_len),
-        .wr_ack         (wr_ack),
-        .rd_ack         (rd_ack),
+        .cmd_valid      (cmd_valid),
+        .cmd_ready      (cmd_ready),
+        .cmd_wr         (cmd_wr),
+        .cmd_addr       (cmd_addr),
+        .cmd_len        (cmd_len),
+        .wr_ready       (wr_ready),
+        .rd_valid       (rd_valid),
         .rw_busy        (rw_busy),
         .rw_done        (rw_done),
         .rw_bus_req     (rw_bus_req),

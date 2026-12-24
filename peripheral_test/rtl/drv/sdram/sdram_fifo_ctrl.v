@@ -20,19 +20,25 @@ module sdram_fifo_ctrl #(
     output wire        out_last,
     output wire        out_odd,
 
-    input  wire        init_done,
-    input  wire        rw_busy,
+    input  wire        cmd_ready,
     input  wire        rw_done,
-    input  wire        wr_ack,
-    input  wire        rd_ack,
-    output wire        wr_req,
-    output wire        rd_req,
-    output reg  [23:0] wr_addr,
-    output reg  [23:0] rd_addr
+    input  wire        wr_ready,
+    input  wire        rd_valid,
+    output wire        cmd_valid,
+    output wire        cmd_wr,
+    output wire [23:0] cmd_addr
 );
     localparam [1:0] IDLE = 0, WRITE = 1, READ = 2;
     localparam [22:0] CAPACITY = {1'b0, MAX_ADDR[23:2]} - {1'b0, BASE_ADDR[23:2]} + 23'd1;
+    // synthesis translate_off
+    initial begin
+        if (BASE_ADDR > MAX_ADDR || BASE_ADDR[1:0] != 0 || MAX_ADDR[1:0] != 3)
+            $fatal(1, "Invalid SDRAM FIFO range: %h..%h", BASE_ADDR, MAX_ADDR);
+    end
+    // synthesis translate_on
+
     reg [1:0] state;
+    reg [23:0] wr_addr, rd_addr;
     reg [22:0] used_bursts;
     reg prefer_read;
     reg staged, tail, odd;
@@ -79,15 +85,18 @@ module sdram_fifo_ctrl #(
         .dout({end_block, end_idx, end_odd})
     );
 
-    assign out_push = rd_ack && (!is_tail || rd_idx <= end_idx);
+    assign out_push = rd_valid && (!is_tail || rd_idx <= end_idx);
     assign out_last = is_tail && rd_idx == end_idx;
     assign out_odd  = out_last && end_odd;
 
-    wire available = state == IDLE && init_done && !rw_busy;
+    wire available = (state == IDLE) && cmd_ready;
     wire can_write = staged && used_bursts < CAPACITY && (!tail || !meta_full);
     wire can_read  = used_bursts != 0 && out_room;
-    assign wr_req = available && can_write && !(prefer_read && can_read);
-    assign rd_req = available && can_read && !wr_req;
+    wire wr_issue  = available && can_write && !(prefer_read && can_read);
+    wire rd_issue  = available && can_read && !wr_issue;
+    assign cmd_valid = wr_issue || rd_issue;
+    assign cmd_wr    = wr_issue;
+    assign cmd_addr  = wr_issue ? wr_addr : rd_addr;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -99,10 +108,9 @@ module sdram_fifo_ctrl #(
             wr_idx      <= 0;
             rd_idx      <= 0;
         end else begin
-            if (wr_ack) wr_idx <= wr_idx + 1'b1;
-            if (rd_ack) rd_idx <= rd_idx + 1'b1;
-            if (wr_req) state <= WRITE;
-            if (rd_req) state <= READ;
+            if (wr_ready) wr_idx <= wr_idx + 1'b1;
+            if (rd_valid) rd_idx <= rd_idx + 1'b1;
+            if (cmd_valid && cmd_ready) state <= cmd_wr ? WRITE : READ;
             if (write_done) begin
                 state       <= IDLE;
                 prefer_read <= 1;

@@ -44,8 +44,8 @@ module sdram_fifo_top #(
     wire out_push, out_full, out_last, out_odd, rd_odd;
     wire [8:0] out_used;
     wire [1:0] fill_idx, wr_idx;
-    wire wr_pad, wr_req, rd_req, wr_ack, rd_ack, rw_busy, rw_done;
-    wire [23:0] wr_addr, rd_addr;
+    wire wr_pad, cmd_valid, cmd_ready, cmd_wr, sdram_wr_ready, rd_valid, rw_done;
+    wire [23:0] cmd_addr;
     wire [15:0] rd_data;
     wire wr_ready;
 
@@ -85,16 +85,16 @@ module sdram_fifo_top #(
         .in_empty(in_empty), .in_pop(in_pop), .in_last(in_last), .in_odd(in_odd),
         .fill_idx(fill_idx), .wr_idx(wr_idx), .wr_pad(wr_pad),
         .out_room(out_room), .out_push(out_push), .out_last(out_last), .out_odd(out_odd),
-        .init_done(init_done), .rw_busy(rw_busy), .rw_done(rw_done),
-        .wr_req(wr_req), .wr_addr(wr_addr), .wr_ack(wr_ack),
-        .rd_req(rd_req), .rd_addr(rd_addr), .rd_ack(rd_ack)
+        .cmd_ready(cmd_ready), .rw_done(rw_done),
+        .wr_ready(sdram_wr_ready), .rd_valid(rd_valid),
+        .cmd_valid(cmd_valid), .cmd_wr(cmd_wr), .cmd_addr(cmd_addr)
     );
 
     sdram_top #(.CLK_FREQ_MHZ(CLK_FREQ_MHZ), .WAIT_200US_MAX(WAIT_200US_MAX)) u_sdram_top (
         .ref_clk(ref_clk), .out_clk(out_clk), .rst_n(rst_n),
-        .init_done(init_done), .rw_busy(rw_busy), .rw_done(rw_done),
-        .wr_req(wr_req), .wr_addr(wr_addr), .wr_ack(wr_ack), .wr_len(10'd4), .wr_data(wr_data),
-        .rd_req(rd_req), .rd_addr(rd_addr), .rd_ack(rd_ack), .rd_len(10'd4), .rd_data(rd_data),
+        .init_done(init_done), .rw_busy(), .rw_done(rw_done),
+        .cmd_valid(cmd_valid), .cmd_ready(cmd_ready), .cmd_wr(cmd_wr), .cmd_addr(cmd_addr), .cmd_len(10'd4),
+        .wr_data(wr_data), .wr_ready(sdram_wr_ready), .rd_valid(rd_valid), .rd_data(rd_data),
         .sdram_clk(sdram_clk), .sdram_cke(sdram_cke), .sdram_cs_n(sdram_cs_n),
         .sdram_ras_n(sdram_ras_n), .sdram_cas_n(sdram_cas_n), .sdram_we_n(sdram_we_n),
         .sdram_ba(sdram_ba), .sdram_addr(sdram_addr), .sdram_dqm(sdram_dqm), .sdram_data(sdram_data)

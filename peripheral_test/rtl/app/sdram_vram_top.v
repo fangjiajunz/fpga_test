@@ -3,8 +3,8 @@
 // ==============================================================================
 // 模块名称 : sdram_vram_top
 // 模块功能 : 基于 SDRAM 的单缓冲显存顶层封装 (串口/用户写入 -> SDRAM -> LCD 刷屏)
-//   1. 写侧 (user_wr_clk): 接收 16-bit RGB565 像素，按 2 字突发顺序写入 [BASE_ADDR, BASE_ADDR + TOTAL_PIXELS - 1]
-//   2. 读侧 (user_rd_clk): 每当 frame_start 拉高时复位读地址与读 FIFO，并按像素请求预读/输出 RGB565
+//   1. 写侧 (user_wr_clk): 接收 16-bit RGB565 像素，按 4 字突发顺序写入 [BASE_ADDR, BASE_ADDR + TOTAL_PIXELS - 1]
+//   2. 读侧 (user_rd_clk): 每当 frame_start 拉高时复位读地址与剩余计数，并按像素请求预读/输出 RGB565
 //   3. 内部在 ref_clk (100MHz) 域完成双异步 FIFO 桥接、读优先仲裁与 sdram_top 例化
 // ==============================================================================
 
@@ -14,7 +14,7 @@ module sdram_vram_top #(
     parameter [23:0] BASE_ADDR = 24'h000000,  // 显存起始字地址 (须按 RD_BURST_LEN 对齐)
     parameter integer H_DISP = 800,  // 水平分辨率
     parameter integer V_DISP = 480,  // 垂直分辨率
-    parameter integer TOTAL_PIXELS = H_DISP * V_DISP,  // 单帧总像素数 (须为偶数且 <= SDRAM 容量)
+    parameter integer TOTAL_PIXELS = H_DISP * V_DISP,  // 单帧总像素数 (须为 4 的正整数倍且能用 20 位表示)
     parameter [9:0] RD_BURST_LEN = 10'd256  // 单次读突发长度 (4 ~ 256，不跨 512 字行边界)
 ) (
     // =========================================================================
@@ -38,7 +38,7 @@ module sdram_vram_top #(
     // 用户读像素接口 (同步于 user_rd_clk，如 50MHz sys_clk，对接 lcd_driver)
     // =========================================================================
     input  wire        user_rd_clk,  // 读端口时钟 (复位及运行期间须持续提供)
-    input  wire        frame_start,  // 帧起始脉冲 (1 拍，触发读地址复位回 BASE_ADDR 并清空读缓存)
+    input  wire        frame_start,  // 帧起始脉冲 (1 拍，触发读地址复位回 BASE_ADDR，不清空读缓存)
     input  wire        pixel_req,    // 像素请求脉冲 (1 拍，与 lcd_driver 同名信号直连)
     output reg  [15:0] pixel_data,   // RGB565 像素输出 (契约: pixel_req 拉高后的下一拍有效)
     output reg         rd_underflow, // 读空欠载告警 (调试指示: 读 FIFO 为空时仍收到 pixel_req)
@@ -60,6 +60,19 @@ module sdram_vram_top #(
 
     localparam [23:0] WR_END_ADDR = BASE_ADDR + TOTAL_PIXELS[23:0] - 24'd4;
     localparam [9:0] WR_BURST_LEN = 10'd4;
+    // synthesis translate_off
+    initial begin
+        if (BASE_ADDR[1:0] != 0 || TOTAL_PIXELS <= 0 || TOTAL_PIXELS % 4 != 0 ||
+            TOTAL_PIXELS > 16777216 - BASE_ADDR)
+            $fatal(1, "Invalid SDRAM frame: base=%h pixels=%d", BASE_ADDR, TOTAL_PIXELS);
+        if (TOTAL_PIXELS > 1048575 || RD_BURST_LEN < 4 || RD_BURST_LEN > 256)
+            $fatal(1, "Invalid VRAM read size: pixels=%d burst=%d", TOTAL_PIXELS, RD_BURST_LEN);
+        else if (BASE_ADDR % RD_BURST_LEN != 0 ||
+                 (TOTAL_PIXELS % RD_BURST_LEN != 0 && TOTAL_PIXELS % RD_BURST_LEN < 4))
+            $fatal(1, "Unaligned VRAM read base or short tail burst");
+    end
+    // synthesis translate_on
+
     localparam [8:0] RD_ROOM_LIMIT = 9'd511 - RD_BURST_LEN[8:0];
 
     // =========================================================================
@@ -70,7 +83,7 @@ module sdram_vram_top #(
     wire        wr_fifo_empty;
     wire [ 8:0] wr_fifo_rdusedw;
     wire [15:0] wr_data;
-    wire        wr_ack;
+    wire        sdram_wr_ready;
 
     rst_sync u_wr_ready (
         .clk        (user_wr_clk),
@@ -97,7 +110,7 @@ module sdram_vram_top #(
         .wr_burst_ready (),
         .rd_clk         (ref_clk),
         .rd_rst_n       (),
-        .rd_en          (wr_ack),
+        .rd_en          (sdram_wr_ready),
         .rd_data        (wr_data),
         .rd_empty       (wr_fifo_empty),
         .rd_almost_empty(),
@@ -143,7 +156,7 @@ module sdram_vram_top #(
     wire [ 8:0] rd_fifo_wrusedw;
     wire [15:0] rd_fifo_q;
     wire        rd_fifo_empty;
-    wire        rd_ack;
+    wire        rd_valid;
     wire [15:0] rd_data;
 
     async_fifo_wrapper #(
@@ -154,7 +167,7 @@ module sdram_vram_top #(
         .rst_n          (rst_n),
         .wr_clk         (ref_clk),
         .wr_rst_n       (rd_fifo_wr_rst_n),
-        .wr_en          (rd_ack),
+        .wr_en          (rd_valid),
         .wr_data        (rd_data),
         .wr_full        (rd_fifo_full),
         .wr_almost_full (),
@@ -184,84 +197,58 @@ module sdram_vram_top #(
     end
 
     // =========================================================================
-    // 4. 显存读写调度器 (ref_clk 域，读优先于写)
+    // 4. 显存读写调度器 (ref_clk 域，读优先 + 单命令通道 valid/ready 握手)
     // =========================================================================
-    localparam [1:0] S_IDLE = 2'd0, S_READ = 2'd1, S_WRITE = 2'd2;
-
-    reg [1:0] state;
-    reg frame_armed;
-    reg frame_rst_pending;
-    reg wr_sof_pending;
-    reg [23:0] wr_addr;
-    reg [23:0] rd_addr;
-    reg [19:0] rd_pix_rem;
-    reg [9:0] cur_rd_len;
-    wire rw_busy;
-    wire rw_done;
-    wire wr_req;
-    wire rd_req;
+    reg         frame_armed;
+    reg         frame_rst_pending;
+    reg         wr_sof_pending;
+    reg  [23:0] wr_addr;
+    reg  [23:0] rd_addr;
+    reg  [19:0] rd_pix_rem;
+    wire        cmd_ready;
 
     wire [19:0] rd_burst_ext = {10'd0, RD_BURST_LEN};
-    wire [9:0] next_rd_len = (rd_pix_rem < rd_burst_ext) ? rd_pix_rem[9:0] : RD_BURST_LEN;
+    wire [ 9:0] next_rd_len  = (rd_pix_rem < rd_burst_ext) ? rd_pix_rem[9:0] : RD_BURST_LEN;
 
-    wire can_start = (state == S_IDLE) && init_done && !rw_busy && !frame_rst_pending;
-    wire can_read      = frame_armed && rd_fifo_wr_rst_n && (rd_pix_rem != 20'd0) && !rd_fifo_full && (rd_fifo_wrusedw <= RD_ROOM_LIMIT);
+    wire can_read  = frame_armed && rd_fifo_wr_rst_n && (rd_pix_rem != 20'd0) && !rd_fifo_full && (rd_fifo_wrusedw <= RD_ROOM_LIMIT);
     wire can_write = !wr_fifo_empty && (wr_fifo_rdusedw >= 9'd4);
 
-    assign rd_req = can_start && can_read;
-    assign wr_req = can_start && !can_read && can_write;
+    // 读优先仲裁：帧复位挂起期间暂停发新命令，等待 cmd_ready 空闲窗口执行地址归零
+    wire        cmd_valid = cmd_ready && !frame_rst_pending && !wr_sof_pending &&
+                            !fs_pulse && !sof_pulse && (can_read || can_write);
+    wire        cmd_wr    = !can_read;
+    wire [23:0] cmd_addr  = can_read ? rd_addr : wr_addr;
+    wire [ 9:0] cmd_len   = can_read ? next_rd_len : WR_BURST_LEN;
 
     always @(posedge ref_clk or negedge rst_n) begin
         if (!rst_n) begin
-            state             <= S_IDLE;
             frame_armed       <= 1'b0;
             frame_rst_pending <= 1'b0;
             wr_sof_pending    <= 1'b0;
             wr_addr           <= BASE_ADDR;
             rd_addr           <= BASE_ADDR;
             rd_pix_rem        <= TOTAL_PIXELS[19:0];
-            cur_rd_len        <= RD_BURST_LEN;
         end else begin
             if (fs_pulse) frame_rst_pending <= 1'b1;
             if (sof_pulse) wr_sof_pending <= 1'b1;
 
-            // 在无在途突发时执行帧复位: 归零读地址并重置本帧剩余读取计数
-            if ((state == S_IDLE) && !rw_busy && frame_rst_pending) begin
+            // 在无在途突发时执行帧复位 (cmd_ready == 1 表示初始化完成且控制器空闲)
+            if (cmd_ready && frame_rst_pending) begin
                 frame_rst_pending <= 1'b0;
                 frame_armed       <= 1'b1;
                 rd_addr           <= BASE_ADDR;
                 rd_pix_rem        <= TOTAL_PIXELS[19:0];
-            end else if ((state == S_IDLE) && wr_sof_pending) begin
+            end else if (cmd_ready && wr_sof_pending) begin
                 wr_sof_pending <= 1'b0;
                 wr_addr        <= BASE_ADDR;
-            end else begin
-                case (state)
-                    S_IDLE: begin
-                        if (rd_req) begin
-                            state      <= S_READ;
-                            cur_rd_len <= next_rd_len;
-                        end else if (wr_req) begin
-                            state <= S_WRITE;
-                        end
-                    end
-
-                    S_READ: begin
-                        if (rw_done) begin
-                            state      <= S_IDLE;
-                            rd_addr    <= rd_addr + {14'd0, cur_rd_len};
-                            rd_pix_rem <= rd_pix_rem - {10'd0, cur_rd_len};
-                        end
-                    end
-
-                    S_WRITE: begin
-                        if (rw_done) begin
-                            state   <= S_IDLE;
-                            wr_addr <= (wr_addr >= WR_END_ADDR) ? BASE_ADDR : (wr_addr + 24'd4);
-                        end
-                    end
-
-                    default: state <= S_IDLE;
-                endcase
+            end else if (cmd_valid && cmd_ready) begin
+                // 握手成功当拍即推进地址与剩余像素计数
+                if (cmd_wr) begin
+                    wr_addr <= (wr_addr >= WR_END_ADDR) ? BASE_ADDR : (wr_addr + {14'd0, WR_BURST_LEN});
+                end else begin
+                    rd_addr    <= rd_addr + {14'd0, next_rd_len};
+                    rd_pix_rem <= rd_pix_rem - {10'd0, next_rd_len};
+                end
             end
         end
     end
@@ -277,17 +264,16 @@ module sdram_vram_top #(
         .out_clk    (out_clk),
         .rst_n      (rst_n),
         .init_done  (init_done),
-        .rw_busy    (rw_busy),
-        .rw_done    (rw_done),
-        .wr_req     (wr_req),
-        .wr_addr    (wr_addr),
-        .wr_ack     (wr_ack),
-        .wr_len     (WR_BURST_LEN),
+        .rw_busy    (),
+        .rw_done    (),
+        .cmd_valid  (cmd_valid),
+        .cmd_ready  (cmd_ready),
+        .cmd_wr     (cmd_wr),
+        .cmd_addr   (cmd_addr),
+        .cmd_len    (cmd_len),
         .wr_data    (wr_data),
-        .rd_req     (rd_req),
-        .rd_addr    (rd_addr),
-        .rd_ack     (rd_ack),
-        .rd_len     (cur_rd_len),
+        .wr_ready   (sdram_wr_ready),
+        .rd_valid   (rd_valid),
         .rd_data    (rd_data),
         .sdram_clk  (sdram_clk),
         .sdram_cke  (sdram_cke),

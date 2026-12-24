@@ -1,7 +1,10 @@
 `timescale 1ns / 1ps
 
 // 使用真实控制器和 Intel dcfifo 仿真库。简化的引脚模型仅覆盖顺序全页、CL3。
-module tb_sdram_fifo_top #(parameter RING_TEST = 0);
+module tb_sdram_fifo_top #(
+    parameter RING_TEST = 0,
+    parameter integer DQ_DELAY_NS = 4  // 数据输出及板级回程的等效延迟，单位 ns
+);
     reg clk = 0, wclk = 0, rclk = 0, rst_n = 0;
     always #5 clk = !clk;
     always #7 wclk = !wclk;
@@ -33,9 +36,10 @@ module tb_sdram_fifo_top #(parameter RING_TEST = 0);
     integer words = 0, padded = 0, sent = 0, received = 0;
     integer pos, beat, i;
     reg writing = 0, reading = 0;
-    reg [15:0] pipe0, pipe1, pipe2, bus_data;
-    reg v0 = 0, v1 = 0, v2 = 0, drive = 0;
-    assign dq = drive ? bus_data : 16'hzzzz;
+    // W9825G6KH A05 §10.2：CL3 在 T0 接收 READ，T2 后经输出延迟驱动首字。
+    // 空闲时将高阻态送入同一流水线，BURST STOP 不会截断已排队的尾字。
+    reg [15:0] pipe0 = 16'hzzzz, pipe1 = 16'hzzzz, bus_data = 16'hzzzz;
+    assign dq = bus_data;
 
     always @(posedge sclk) begin
         if (cmd == 4'b0110) begin
@@ -55,14 +59,10 @@ module tb_sdram_fifo_top #(parameter RING_TEST = 0);
             mem[pos] = dq;
             sent = sent + 1;
         end
-        drive <= #4 v2;
-        bus_data <= #4 pipe2;
-        v2 <= v1;
-        v1 <= v0;
-        v0 <= reading;
-        pipe2 <= pipe1;
+        pipe0 <= reading ? mem[pos] : 16'hzzzz;
         pipe1 <= pipe0;
-        if (reading) pipe0 <= mem[pos];
+        bus_data <= #(DQ_DELAY_NS) pipe1;
+        if (writing && bus_data !== 16'hzzzz) $fatal(1, "SDRAM DQ contention");
         if (reading || writing) begin
             pos = pos + 1;
             beat = beat + 1;
@@ -126,7 +126,7 @@ module tb_sdram_fifo_top #(parameter RING_TEST = 0);
         wait (received == words);
         repeat (100) @(posedge rclk);
         if (!empty || sent != padded || !stalled) $fatal(1, "Bad final status");
-        $display("PASS %0d valid words, %0d physical words", words, sent);
+        $display("PASS DQ_DELAY_NS=%0d %0d valid words, %0d physical words", DQ_DELAY_NS, words, sent);
         $finish;
     end
 

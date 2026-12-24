@@ -11,21 +11,19 @@ module sdram_test_app #(
     // 外部控制触发
     input wire btn_trigger,  // 手动重新触发测试脉冲 (1拍高电平脉冲)
 
-    // SDRAM 控制器原生接口 (连接 sdram_top)
+    // SDRAM 控制器原生接口 (连接 sdram_top，单命令通道 valid/ready 握手)
     input wire        init_done,  // SDRAM 初始化完成标志
-    input wire        rw_busy,    // SDRAM 读写控制器忙标志
+    input wire        cmd_ready,  // SDRAM 命令就绪
     input wire        rw_done,    // 单次突发读写完成脉冲
-    input wire        wr_ack,     // 写应答 (提前1拍取数)
-    input wire        rd_ack,     // 读数据有效标志
+    input wire        wr_ready,   // 写数据消费应答
+    input wire        rd_valid,   // 读数据有效标志
     input wire [15:0] rd_data,    // 读回数据
 
-    output reg         wr_req,   // 突发写请求
-    output reg         rd_req,   // 突发读请求
-    output reg  [23:0] wr_addr,  // 写起始地址
-    output reg  [23:0] rd_addr,  // 读起始地址
-    output wire [ 9:0] wr_len,   // 写突发长度
-    output wire [ 9:0] rd_len,   // 读突发长度
-    output reg  [15:0] wr_data,  // 写入数据流
+    output reg         cmd_valid,  // 突发命令有效
+    output reg         cmd_wr,     // 操作方向 (1: 写; 0: 读)
+    output reg  [23:0] cmd_addr,   // 突发起始地址
+    output wire [ 9:0] cmd_len,    // 突发长度
+    output reg  [15:0] wr_data,    // 写入数据流
 
     // 测试状态与结果指示
     output reg        test_busy,       // 测试正在进行中
@@ -38,8 +36,7 @@ module sdram_test_app #(
     output reg        done_toggle      // 跨时钟域翻转指示脉冲
 );
 
-    assign wr_len = TEST_BURST_LEN;
-    assign rd_len = TEST_BURST_LEN;
+    assign cmd_len = TEST_BURST_LEN;
 
     // 状态机编码
     localparam [2:0] ST_POWER_WAIT = 3'd0;  // 上电等待初始化完成与稳定期
@@ -98,12 +95,12 @@ module sdram_test_app #(
             end
 
             ST_IDLE: begin
-                if (btn_trig_pulse && init_done && !rw_busy) next_state = ST_WRITE_REQ;
+                if (btn_trig_pulse && cmd_ready) next_state = ST_WRITE_REQ;
                 else next_state = ST_IDLE;
             end
 
             ST_WRITE_REQ: begin
-                if (rw_busy || wr_ack) next_state = ST_WRITE_DATA;
+                if (cmd_valid && cmd_ready) next_state = ST_WRITE_DATA;
                 else next_state = ST_WRITE_REQ;
             end
 
@@ -113,12 +110,12 @@ module sdram_test_app #(
             end
 
             ST_READ_WAIT: begin
-                if (cnt_gap >= 4'd10 && !rw_busy) next_state = ST_READ_REQ;
+                if (cnt_gap >= 4'd10 && cmd_ready) next_state = ST_READ_REQ;
                 else next_state = ST_READ_WAIT;
             end
 
             ST_READ_REQ: begin
-                if (rw_busy || rd_ack) next_state = ST_READ_DATA;
+                if (cmd_valid && cmd_ready) next_state = ST_READ_DATA;
                 else next_state = ST_READ_REQ;
             end
 
@@ -139,10 +136,9 @@ module sdram_test_app #(
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             state          <= ST_POWER_WAIT;
-            wr_req         <= 1'b0;
-            rd_req         <= 1'b0;
-            wr_addr        <= 24'd0;
-            rd_addr        <= 24'd0;
+            cmd_valid      <= 1'b0;
+            cmd_wr         <= 1'b0;
+            cmd_addr       <= 24'd0;
             wr_data        <= 16'd0;
             expected_data  <= 16'd0;
             error_cnt      <= 16'd0;
@@ -167,9 +163,8 @@ module sdram_test_app #(
 
                 ST_IDLE: begin
                     test_busy <= 1'b0;
-                    wr_req    <= 1'b0;
-                    rd_req    <= 1'b0;
-                    if (btn_trig_pulse && init_done && !rw_busy) begin
+                    cmd_valid <= 1'b0;
+                    if (btn_trig_pulse && cmd_ready) begin
                         test_busy      <= 1'b1;
                         test_done      <= 1'b0;
                         test_pass      <= 1'b0;
@@ -183,8 +178,9 @@ module sdram_test_app #(
 
                 ST_WRITE_REQ: begin
                     test_busy      <= 1'b1;
-                    wr_req         <= 1'b1;
-                    wr_addr        <= TEST_ADDR;
+                    cmd_valid      <= !(cmd_valid && cmd_ready);
+                    cmd_wr         <= 1'b1;
+                    cmd_addr       <= TEST_ADDR;
                     wr_data        <= 16'h5A01;  // 起始写入特征数据
                     error_latch    <= 1'b0;
                     error_cnt      <= 16'd0;
@@ -193,28 +189,28 @@ module sdram_test_app #(
                 end
 
                 ST_WRITE_DATA: begin
-                    wr_req <= 1'b0;  // 受理后撤销写请求
-                    // 配合 wr_ack 提前1拍拉取数据的时序，每逢 wr_ack 送出下一个递增数据
-                    if (wr_ack) begin
+                    cmd_valid <= 1'b0;
+                    // 配合 wr_ready 消费数据的时序，每逢 wr_ready 送出下一个递增数据
+                    if (wr_ready) begin
                         wr_data <= wr_data + 1'b1;
                     end
                 end
 
                 ST_READ_WAIT: begin
-                    wr_req <= 1'b0;
-                    rd_req <= 1'b0;
+                    cmd_valid <= 1'b0;
                 end
 
                 ST_READ_REQ: begin
-                    rd_req        <= 1'b1;
-                    rd_addr       <= TEST_ADDR;
+                    cmd_valid     <= !(cmd_valid && cmd_ready);
+                    cmd_wr        <= 1'b0;
+                    cmd_addr      <= TEST_ADDR;
                     expected_data <= 16'h5A01;  // 期望第 1 个读回的数据
                 end
 
                 ST_READ_DATA: begin
-                    rd_req <= 1'b0;  // 受理后撤销读请求
+                    cmd_valid <= 1'b0;
                     // 接收有效读数据并实时比对
-                    if (rd_ack) begin
+                    if (rd_valid) begin
                         if (rd_data != expected_data) begin
                             error_latch <= 1'b1;
                             if (error_cnt == 16'd0) begin
