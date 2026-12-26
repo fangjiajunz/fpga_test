@@ -22,6 +22,7 @@ module sdram_fifo_ctrl #(
 
     input  wire        cmd_ready,
     input  wire        rw_done,
+    output reg         wr_valid,
     input  wire        wr_ready,
     input  wire        rd_valid,
     output wire        cmd_valid,
@@ -105,10 +106,17 @@ module sdram_fifo_ctrl #(
             rd_addr     <= BASE_ADDR;
             used_bursts <= 0;
             prefer_read <= 0;
+            wr_valid    <= 0;
             wr_idx      <= 0;
             rd_idx      <= 0;
         end else begin
-            if (wr_ready) wr_idx <= wr_idx + 1'b1;
+            // 一个命令对应四次数据握手，末字入队后仍需等待物理写完成。
+            if (cmd_valid && cmd_ready && cmd_wr)
+                wr_valid <= 1'b1;
+            if (wr_valid && wr_ready) begin
+                wr_idx <= wr_idx + 1'b1;
+                if (wr_idx == 3) wr_valid <= 1'b0;
+            end
             if (rd_valid) rd_idx <= rd_idx + 1'b1;
             if (cmd_valid && cmd_ready) state <= cmd_wr ? WRITE : READ;
             if (write_done) begin

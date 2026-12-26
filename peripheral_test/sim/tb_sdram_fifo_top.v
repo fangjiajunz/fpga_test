@@ -1,6 +1,6 @@
 `timescale 1ns / 1ps
 
-// 使用真实控制器和 Intel dcfifo 仿真库。简化的引脚模型仅覆盖顺序全页、CL3。
+// 使用真实控制器和 Intel dcfifo 仿真库。每个 BL=1 列命令对应一个物理字。
 module tb_sdram_fifo_top #(
     parameter RING_TEST = 0,
     parameter integer DQ_DELAY_NS = 4  // 数据输出及板级回程的等效延迟，单位 ns
@@ -19,6 +19,8 @@ module tb_sdram_fifo_top #(
     wire [1:0] rd_keep;
     wire [3:0] cmd;
     wire [12:0] addr;
+    wire [1:0] ba, dqm;
+    wire [23:0] word_addr;
 
     sdram_fifo_top #(.WAIT_200US_MAX(10), .MAX_ADDR(24'h00007f)) dut (
         .ref_clk(clk), .out_clk(shifted), .rst_n(rst_n),
@@ -27,45 +29,28 @@ module tb_sdram_fifo_top #(
         .user_rd_clk(rclk), .user_rd_en(rd), .user_rd_data(q),
         .user_rd_last(rd_last), .user_rd_keep(rd_keep), .user_rd_empty(empty),
         .sdram_clk(sclk), .sdram_cs_n(cmd[3]), .sdram_ras_n(cmd[2]),
-        .sdram_cas_n(cmd[1]), .sdram_we_n(cmd[0]), .sdram_addr(addr), .sdram_data(dq)
+        .sdram_cas_n(cmd[1]), .sdram_we_n(cmd[0]), .sdram_addr(addr), .sdram_data(dq),
+        .sdram_ba(ba), .sdram_dqm(dqm), .sdram_cke(), .init_done()
     );
 
-    reg [15:0] mem [0:127];
+    sdram_bl1_model #(.DQ_DELAY_NS(DQ_DELAY_NS)) mem (
+        .clk(sclk), .rst_n(rst_n), .cmd(cmd), .ba(ba), .addr(addr),
+        .dqm(dqm), .dq(dq), .word_addr(word_addr)
+    );
+
     reg [15:0] expected_mem [0:8191];
     reg [18:0] expected [0:8191];
-    integer words = 0, padded = 0, sent = 0, received = 0;
-    integer pos, beat, i;
-    reg writing = 0, reading = 0;
-    // W9825G6KH A05 §10.2：CL3 在 T0 接收 READ，T2 后经输出延迟驱动首字。
-    // 空闲时将高阻态送入同一流水线，BURST STOP 不会截断已排队的尾字。
-    reg [15:0] pipe0 = 16'hzzzz, pipe1 = 16'hzzzz, bus_data = 16'hzzzz;
-    assign dq = bus_data;
-
+    integer words = 0, padded = 0, sent = 0, received = 0, fetched = 0;
+    integer i;
     always @(posedge sclk) begin
-        if (cmd == 4'b0110) begin
-            if (beat != 4) $fatal(1, "Burst length %d", beat);
-            reading = 0;
-            writing = 0;
-        end
-        if (cmd == 4'b0100 || cmd == 4'b0101) begin
-            writing = cmd == 4'b0100;
-            reading = !writing;
-            pos = addr[8:0];
-            if (pos > 124 || pos % 4 != 0) $fatal(1, "Bad address %d", pos);
-            beat = 0;
-        end
-        if (writing) begin
-            if (dq !== expected_mem[sent]) $fatal(1, "Write %d: %h expected %h", sent, dq, expected_mem[sent]);
-            mem[pos] = dq;
+        if (cmd == 4'b0100) begin
+            if (word_addr !== sent % 128 || dq !== expected_mem[sent])
+                $fatal(1, "Write %d addr=%h data=%h expected=%h", sent, word_addr, dq, expected_mem[sent]);
             sent = sent + 1;
         end
-        pipe0 <= reading ? mem[pos] : 16'hzzzz;
-        pipe1 <= pipe0;
-        bus_data <= #(DQ_DELAY_NS) pipe1;
-        if (writing && bus_data !== 16'hzzzz) $fatal(1, "SDRAM DQ contention");
-        if (reading || writing) begin
-            pos = pos + 1;
-            beat = beat + 1;
+        if (cmd == 4'b0101) begin
+            if (word_addr !== fetched % 128) $fatal(1, "Bad read address %h", word_addr);
+            fetched = fetched + 1;
         end
     end
 
@@ -125,7 +110,7 @@ module tb_sdram_fifo_top #(
         @(negedge wclk) wr = 0;
         wait (received == words);
         repeat (100) @(posedge rclk);
-        if (!empty || sent != padded || !stalled) $fatal(1, "Bad final status");
+        if (!empty || sent != padded || fetched != padded || !stalled) $fatal(1, "Bad final status");
         $display("PASS DQ_DELAY_NS=%0d %0d valid words, %0d physical words", DQ_DELAY_NS, words, sent);
         $finish;
     end

@@ -44,7 +44,7 @@ module sdram_fifo_top #(
     wire out_push, out_full, out_last, out_odd, rd_odd;
     wire [8:0] out_used;
     wire [1:0] fill_idx, wr_idx;
-    wire wr_pad, cmd_valid, cmd_ready, cmd_wr, sdram_wr_ready, rd_valid, rw_done;
+    wire wr_pad, cmd_valid, cmd_ready, cmd_wr, sdram_wr_valid, sdram_wr_ready, rd_valid, rw_done;
     wire [23:0] cmd_addr;
     wire [15:0] rd_data;
     wire wr_ready;
@@ -86,7 +86,7 @@ module sdram_fifo_top #(
         .fill_idx(fill_idx), .wr_idx(wr_idx), .wr_pad(wr_pad),
         .out_room(out_room), .out_push(out_push), .out_last(out_last), .out_odd(out_odd),
         .cmd_ready(cmd_ready), .rw_done(rw_done),
-        .wr_ready(sdram_wr_ready), .rd_valid(rd_valid),
+        .wr_valid(sdram_wr_valid), .wr_ready(sdram_wr_ready), .rd_valid(rd_valid),
         .cmd_valid(cmd_valid), .cmd_wr(cmd_wr), .cmd_addr(cmd_addr)
     );
 
@@ -95,7 +95,7 @@ module sdram_fifo_top #(
         .init_done(init_done), .rw_busy(), .rw_done(rw_done),
         .cmd_valid(cmd_valid), .cmd_ready(cmd_ready), .cmd_wr(cmd_wr), .cmd_addr(cmd_addr), .cmd_len(10'd4),
         // u_ctrl 接受命令前已备齐整块数据、预留整块读空间。
-        .wr_valid(1'b1), .wr_data(wr_data), .wr_strb(2'b11), .wr_ready(sdram_wr_ready),
+        .wr_valid(sdram_wr_valid), .wr_data(wr_data), .wr_strb(2'b11), .wr_ready(sdram_wr_ready),
         .rd_ready(1'b1), .rd_valid(rd_valid), .rd_data(rd_data), .rd_last(), .wr_done(),
         .sdram_clk(sdram_clk), .sdram_cke(sdram_cke), .sdram_cs_n(sdram_cs_n),
         .sdram_ras_n(sdram_ras_n), .sdram_cas_n(sdram_cas_n), .sdram_we_n(sdram_we_n),

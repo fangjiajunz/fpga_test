@@ -2,7 +2,7 @@
 
 module sdram_test_app #(
     parameter [23:0] TEST_ADDR = 24'h000000,  // 测试读写线性起始地址
-    parameter [9:0] TEST_BURST_LEN = 10'd512,  // 突发读写长度 (10个 16-bit 字)
+    parameter [9:0] TEST_BURST_LEN = 10'd512,  // 读写长度 (1~1023 个 16 位字)
     parameter integer AUTO_START_WAIT = 100_000  // 上电初始化完成后延时约 1ms (100MHz) 自动触发测试
 ) (
     input wire clk,   // 100MHz SDRAM 控制器工作时钟
@@ -24,6 +24,9 @@ module sdram_test_app #(
     output reg  [23:0] cmd_addr,   // 突发起始地址
     output wire [ 9:0] cmd_len,    // 突发长度
     output reg  [15:0] wr_data,    // 写入数据流
+    output wire        wr_valid,
+    output wire [ 1:0] wr_strb,
+    output wire        rd_ready,
 
     // 测试状态与结果指示
     output reg        test_busy,       // 测试正在进行中
@@ -50,6 +53,12 @@ module sdram_test_app #(
 
     reg [ 2:0] state;
     reg [ 2:0] next_state;
+
+    // 接收完最后一个写数据后停止提供新字，等待写恢复完成。
+    reg [9:0] wr_left;
+    assign wr_valid = state == ST_WRITE_DATA && wr_left != 0;
+    assign wr_strb  = 2'b11;
+    assign rd_ready = state == ST_READ_DATA;
 
     reg [23:0] cnt_wait;
     reg [ 3:0] cnt_gap;
@@ -140,6 +149,7 @@ module sdram_test_app #(
             cmd_wr         <= 1'b0;
             cmd_addr       <= 24'd0;
             wr_data        <= 16'd0;
+            wr_left        <= 10'd0;
             expected_data  <= 16'd0;
             error_cnt      <= 16'd0;
             error_latch    <= 1'b0;
@@ -181,6 +191,7 @@ module sdram_test_app #(
                     cmd_valid      <= !(cmd_valid && cmd_ready);
                     cmd_wr         <= 1'b1;
                     cmd_addr       <= TEST_ADDR;
+                    wr_left        <= TEST_BURST_LEN;
                     wr_data        <= 16'h5A01;  // 起始写入特征数据
                     error_latch    <= 1'b0;
                     error_cnt      <= 16'd0;
@@ -190,8 +201,8 @@ module sdram_test_app #(
 
                 ST_WRITE_DATA: begin
                     cmd_valid <= 1'b0;
-                    // 配合 wr_ready 消费数据的时序，每逢 wr_ready 送出下一个递增数据
-                    if (wr_ready) begin
+                    if (wr_valid && wr_ready) begin
+                        wr_left <= wr_left - 1'b1;
                         wr_data <= wr_data + 1'b1;
                     end
                 end
@@ -210,7 +221,7 @@ module sdram_test_app #(
                 ST_READ_DATA: begin
                     cmd_valid <= 1'b0;
                     // 接收有效读数据并实时比对
-                    if (rd_valid) begin
+                    if (rd_valid && rd_ready) begin
                         if (rd_data != expected_data) begin
                             error_latch <= 1'b1;
                             if (error_cnt == 16'd0) begin

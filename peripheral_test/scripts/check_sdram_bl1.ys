@@ -1,0 +1,54 @@
+# 从 peripheral_test 目录执行 yosys -s scripts/check_sdram_bl1.ys
+# 在任意寄存器初态下证明相邻拍发令和引脚寄存器对齐，限定无复位、初始化已完成。
+read_verilog -Irtl/drv/sdram rtl/drv/sdram/sdram_addr_map.v rtl/drv/sdram/sdram_arbiter.v
+read_verilog <<EOT
+// 静态证明仲裁器在持续同向请求下的相邻拍行为，全部地址均为符号变量。
+module check_open_page (
+    input clk, input [23:0] a, input valid, input wr, input [1:0] strb,
+    input refresh, input inflight,
+    output ok, output paired_read, output paired_write
+);
+    wire ir, iw, we;
+    wire [3:0] cmd;
+    wire [12:0] addr;
+    wire [1:0] ba, dqm;
+    sdram_arbiter arb (
+        .clk(clk), .rst_n(1'b1), .init_done(1'b1),
+        .init_cmd(4'd0), .init_addr(13'd0), .init_ba(2'd0),
+        .init_cke(1'b1), .init_dqm(2'd0),
+        .req_addr(a), .want_read(valid && !wr), .want_write(valid && wr),
+        .wr_strb(strb), .ref_req(refresh), .rd_inflight(inflight),
+        .issue_read(ir), .issue_write(iw), .phy_cmd(cmd), .phy_addr(addr),
+        .phy_ba(ba), .phy_dqm(dqm), .phy_data_out_en(we)
+    );
+    reg prev_read, prev_write;
+    reg [23:0] prev_a;
+    reg [1:0] prev_strb;
+    always @(posedge clk) begin
+        prev_read <= ir;
+        prev_write <= iw;
+        prev_a <= a;
+        prev_strb <= strb;
+    end
+    wire same = prev_a[23:9] == a[23:9] && valid && !refresh;
+    wire check_r = same && prev_read && !wr;
+    wire check_w = same && prev_write && wr && !inflight;
+    assign paired_read = check_r && ir;
+    assign paired_write = check_w && iw;
+    assign ok = (!check_r || ir) && (!check_w || iw) &&
+                (!prev_read || (cmd == 4'b0101 && !we && dqm == 0)) &&
+                (!prev_write || (cmd == 4'b0100 && we && dqm == ~prev_strb)) &&
+                (!(prev_read || prev_write) ||
+                    (ba == prev_a[23:22] && addr == {4'd0, prev_a[8:0]}));
+endmodule
+EOT
+prep -top check_open_page -flatten
+memory_map
+opt
+async2sync
+opt
+sat -seq 2 -prove-skip 1 -prove ok 1 -verify
+
+# 为读写前提各寻找一组可满足的赋值，防止空证明。
+sat -seq 2 -set-at 2 paired_read 1
+sat -seq 2 -set-at 2 paired_write 1

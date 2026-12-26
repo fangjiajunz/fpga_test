@@ -16,6 +16,7 @@ drv = root / "rtl/drv/sdram"
 sources = [*sorted(drv.glob("*.v")), root / "rtl/common/rst_sync.v",
            root / "rtl/common/sync_fifo.v", root / "rtl/common/async_fifo_wrapper.v",
            root / "prj/ipcore/fifo_ip/async_fifo_16x512.v", root / "rtl/app/sdram_vram_top.v",
+           root / "sim/sdram_bl1_model.v", root / "sim/tb_sdram_top.v",
            root / "sim/tb_sdram_fifo_top.v", root / "sim/tb_sdram_vram_top.v",
            args.altera_mf.resolve()]
 
@@ -23,7 +24,9 @@ with tempfile.TemporaryDirectory(prefix="sdram_") as work:
     subprocess.run(["vlib", "work"], cwd=work, check=True)
     subprocess.run(["vlog", "-quiet", f"+incdir+{drv.as_posix()}",
                     *(p.as_posix() for p in sources)], cwd=work, check=True)
-    for top, options in [("tb_sdram_fifo_top", ["-GRING_TEST=0"]),
+    for top, options in [("tb_sdram_top", ["-GDQ_DELAY_NS=3"]),
+                         ("tb_sdram_top", ["-GDQ_DELAY_NS=6"]),
+                         ("tb_sdram_fifo_top", ["-GRING_TEST=0"]),
                          ("tb_sdram_fifo_top", ["-GRING_TEST=1"]),
                          ("tb_sdram_vram_top", [])]:
         print(top, *options, flush=True)

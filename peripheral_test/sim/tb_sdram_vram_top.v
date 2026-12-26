@@ -16,6 +16,8 @@ module tb_sdram_vram_top #(
     wire [15:0] pixel, dq;
     wire [3:0] cmd;
     wire [12:0] addr;
+    wire [1:0] ba, dqm;
+    wire [23:0] word_addr;
 
     sdram_vram_top #(.WAIT_200US_MAX(10), .TOTAL_PIXELS(260)) dut (
         .ref_clk(clk), .out_clk(shifted), .rst_n(rst_n),
@@ -25,38 +27,21 @@ module tb_sdram_vram_top #(
         .rd_underflow(underflow), .sdram_clk(sclk), .sdram_cs_n(cmd[3]),
         .sdram_ras_n(cmd[2]), .sdram_cas_n(cmd[1]), .sdram_we_n(cmd[0]),
         .sdram_addr(addr), .sdram_data(dq),
-        .init_done(), .sdram_cke(), .sdram_ba(), .sdram_dqm()
+        .init_done(), .sdram_cke(), .sdram_ba(ba), .sdram_dqm(dqm)
     );
 
-    // 单行引脚模型，仅覆盖本测试使用的顺序全页读写。
-    reg [15:0] mem [0:259];
-    // W9825G6KH A05 §10.2：CL3 在 T0 接收 READ，T2 后经输出延迟驱动首字。
-    // 空闲时将高阻态送入同一流水线，BURST STOP 不会截断已排队的尾字。
-    reg [15:0] pipe0 = 16'hzzzz, pipe1 = 16'hzzzz, bus_data = 16'hzzzz;
-    assign dq = bus_data;
-    reg writing = 0, reading = 0;
-    integer pos, i, written = 0, returned = 0, reads = 0;
+    sdram_bl1_model #(.DQ_DELAY_NS(DQ_DELAY_NS)) mem (
+        .clk(sclk), .rst_n(rst_n), .cmd(cmd), .ba(ba), .addr(addr),
+        .dqm(dqm), .dq(dq), .word_addr(word_addr)
+    );
+
+    integer i, written = 0, returned = 0, reads = 0;
     always @(posedge sclk) begin
-        if (cmd == 4'b0110) begin
-            reading = 0;
-            writing = 0;
-        end
-        if (cmd == 4'b0100 || cmd == 4'b0101) begin
-            pos = addr[8:0];
-            writing = cmd == 4'b0100;
-            reading = !writing;
-        end
-        if (writing) begin
-            if (pos !== written % 260 || dq !== 16'h5000 + written)
-                $fatal(1, "Write mismatch at %d, addr=%d data=%h", written, pos, dq);
-            mem[pos] = dq;
+        if (cmd == 4'b0100) begin
+            if (word_addr !== written % 260 || dq !== 16'h5000 + written)
+                $fatal(1, "Write mismatch at %d: addr=%h data=%h", written, word_addr, dq);
             written = written + 1;
         end
-        pipe0 <= reading ? mem[pos] : 16'hzzzz;
-        pipe1 <= pipe0;
-        bus_data <= #(DQ_DELAY_NS) pipe1;
-        if (writing && bus_data !== 16'hzzzz) $fatal(1, "SDRAM DQ contention");
-        if (reading || writing) pos = pos + 1;
     end
 
     always @(posedge clk) begin
