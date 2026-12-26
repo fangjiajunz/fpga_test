@@ -7,9 +7,7 @@ module sdram_init #(
     parameter integer TRP_CLK        = 4,                   // 预充电周期 (tRP)
     parameter integer TRC_CLK        = 6,                   // 刷新周期 (tRFC)
     parameter integer TRSC_CLK       = 6,                   // 模式寄存器设置周期 (tRSC)
-    parameter integer BURST_TYPE     = 0,                   // 0: Sequential, 1: Interleaved
-    parameter integer CAS_LATENCY    = 3,                   // CL = 3
-    parameter integer BURST_LEN      = 7                    // 3'b111: Full Page; 3'b011: 8
+    parameter integer CAS_LATENCY    = 3
 ) (
     input wire clk,
     input wire rst_n,
@@ -22,15 +20,8 @@ module sdram_init #(
     output wire        init_done   // 初始化完成标志
 );
 
-    // 模式寄存器配置字 配置为了 全页突发（Full Page Burst），且采用 顺序连续传输
-    localparam [12:0] MODE_REGISTER = {
-        3'b000,  // A12-A10: 保留
-        1'b0,  // A9: 突发写使能 (0: 突发读/突发写)
-        2'b00,  // A8-A7: 标准模式
-        CAS_LATENCY[2:0],  // A6-A4: CAS Latency
-        BURST_TYPE[0],  // A3: 突发类型
-        BURST_LEN[2:0]  // A2-A0: 突发长度
-    };
+    // 顺序 BL=1，读写均使用模式寄存器设定的长度，A6:A4 为 CAS 延迟。
+    localparam [12:0] MODE_REGISTER = {6'b0, CAS_LATENCY[2:0], 4'b0000};
 
     // 内部状态与计数器
     reg [ 4:0] state;
@@ -43,7 +34,7 @@ module sdram_init #(
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) cnt_wait <= 16'd0;
         else if (state == `I_NOP) begin
-            if (cnt_wait < WAIT_200US_MAX) cnt_wait <= cnt_wait + 1'b1;
+            if (cnt_wait < WAIT_200US_MAX[15:0]) cnt_wait <= cnt_wait + 1'b1;
         end else cnt_wait <= 16'd0;
     end
 
@@ -52,9 +43,9 @@ module sdram_init #(
         if (!rst_n) cnt_clk <= 4'd0;
         else
             case (state)
-                `I_TRP:  cnt_clk <= (cnt_clk == TRP_CLK - 1) ? 4'd0 : cnt_clk + 1'b1;
-                `I_TRF:  cnt_clk <= (cnt_clk == TRC_CLK - 1) ? 4'd0 : cnt_clk + 1'b1;
-                `I_TRSC: cnt_clk <= (cnt_clk == TRSC_CLK - 1) ? 4'd0 : cnt_clk + 1'b1;
+                `I_TRP:  cnt_clk <= (cnt_clk == TRP_CLK[3:0] - 1'b1) ? 4'd0 : cnt_clk + 1'b1;
+                `I_TRF:  cnt_clk <= (cnt_clk == TRC_CLK[3:0] - 1'b1) ? 4'd0 : cnt_clk + 1'b1;
+                `I_TRSC: cnt_clk <= (cnt_clk == TRSC_CLK[3:0] - 1'b1) ? 4'd0 : cnt_clk + 1'b1;
                 default: cnt_clk <= 4'd0;
             endcase
     end
@@ -70,21 +61,21 @@ module sdram_init #(
     always @(*) begin
         case (state)
             `I_NOP: begin
-                if (cnt_wait >= WAIT_200US_MAX) next_state = `I_PRE;
+                if (cnt_wait >= WAIT_200US_MAX[15:0]) next_state = `I_PRE;
                 else next_state = `I_NOP;
             end
 
             `I_PRE: next_state = `I_TRP;
 
             `I_TRP: begin
-                if (cnt_clk == TRP_CLK - 1) next_state = `I_AR;
+                if (cnt_clk == TRP_CLK[3:0] - 1'b1) next_state = `I_AR;
                 else next_state = `I_TRP;
             end
 
             `I_AR: next_state = `I_TRF;
 
             `I_TRF: begin
-                if (cnt_clk == TRC_CLK - 1) begin
+                if (cnt_clk == TRC_CLK[3:0] - 1'b1) begin
                     if (cnt_ar >= 4'd8) next_state = `I_MRS;
                     else next_state = `I_AR;
                 end else next_state = `I_TRF;
@@ -93,7 +84,7 @@ module sdram_init #(
             `I_MRS: next_state = `I_TRSC;
 
             `I_TRSC: begin
-                if (cnt_clk == TRSC_CLK - 1) next_state = `I_DONE;
+                if (cnt_clk == TRSC_CLK[3:0] - 1'b1) next_state = `I_DONE;
                 else next_state = `I_TRSC;
             end
 
@@ -117,7 +108,7 @@ module sdram_init #(
             init_ba              <= 2'b11;
             init_dqm             <= 2'b11;
         end else begin
-            init_dqm <= 2'b00;  // 正常工作/初始化期间保持低电平允许操作
+            init_dqm <= 2'b11;  // 上电等待及初始化期间屏蔽数据，工作阶段由仲裁器接管
             case (next_state)
                 `I_NOP, `I_TRP, `I_TRF, `I_TRSC, `I_DONE: begin
                     {init_cke, init_cmd} <= `CMD_NOP;

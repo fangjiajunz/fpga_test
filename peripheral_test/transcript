@@ -1,0 +1,8 @@
+# vsim -c -lib C:\Users\Administrator\.gemini\antigravity\brain\d6ed601c-88b7-4ee2-ab3d-e95e8fcabbcd\scratch\sim_work tb_sdram_fifo_top -do "run -all; quit -f" -GRING_TEST=1 
+# Start time: 15:22:54 on Dec 24,2026
+# ** Note: (vsim-3812) Design is being optimized...
+# ** Error: (vopt-2253) No module name found in command-line argument "C:\Users\Administrator\.gemini\antigravity\brain\d6ed601c-88b7-4ee2-ab3d-e95e8fcabbcd\scratch\sim_work.tb_sdram_fifo_top"
+# ** Note: (vsim-12126) Error and warning message counts have been restored: Errors=1, Warnings=0.
+# Error loading design
+# End time: 15:22:54 on Dec 24,2026, Elapsed time: 0:00:00
+# Errors: 1, Warnings: 0

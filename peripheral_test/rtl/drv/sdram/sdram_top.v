@@ -1,32 +1,38 @@
 `timescale 1ns / 1ps
 
+// W9825G6KH-6，BL=1。接口均在 ref_clk 域，按 16 位字寻址。
+// 命令可提前排队，读写均按命令顺序交付。读、写通道只在 valid && ready 时传输。
 module sdram_top #(
-    parameter integer CLK_FREQ_MHZ   = 100,                 // 控制器参考时钟频率 (MHz)
-    parameter integer WAIT_200US_MAX = CLK_FREQ_MHZ * 200,  // 上电稳定期计数 (仿真可减小)
-    parameter integer TRCD_CLK       = 2,                   // 行激活等待周期 (tRCD)
-    parameter integer TCL_CLK        = 3,                   // CAS 潜伏期 (CL)
-    parameter integer TRP_CLK        = 4,                   // 预充电周期 (tRP)
-    parameter integer TRC_CLK        = 6,                   // 自动刷新周期 (tRFC)
-    parameter integer TWR_CLK        = 2                    // 写恢复周期 (tWR)
+    parameter integer CLK_FREQ_MHZ   = 100,
+    parameter integer WAIT_200US_MAX = CLK_FREQ_MHZ * 200,
+    parameter integer TRCD_CLK       = (15 * CLK_FREQ_MHZ + 999) / 1000,
+    parameter integer TCL_CLK        = 3,
+    parameter integer TRP_CLK        = (15 * CLK_FREQ_MHZ + 999) / 1000,
+    parameter integer TRC_CLK        = (60 * CLK_FREQ_MHZ + 999) / 1000,
+    parameter integer TWR_CLK        = 2,
+    parameter integer TRAS_CLK       = (42 * CLK_FREQ_MHZ + 999) / 1000
 ) (
-    // 时钟与复位
-    input  wire        ref_clk,    // SDRAM 控制器工作基准时钟 (如 100MHz)
-    input  wire        out_clk,    // SDRAM 物理芯片时钟 (带相位偏移，如 100MHz -75°)
-    input  wire        rst_n,      // 系统复位 (低电平有效)
+    input  wire        ref_clk,
+    input  wire        out_clk,
+    input  wire        rst_n,
 
-    // 用户突发读写接口 (单命令通道 valid/ready 握手)
-    input  wire        cmd_valid,  // 突发命令有效
-    output wire        cmd_ready,  // 控制器就绪 (cmd_valid && cmd_ready 上升沿受理命令)
-    input  wire        cmd_wr,     // 操作方向 (1: 突发写; 0: 突发读)
-    input  wire [23:0] cmd_addr,   // 线性起始地址 [Bank 2位, Row 13位, Col 9位]
-    input  wire [ 9:0] cmd_len,    // 以字计，写至少 2 字，读至少 CL+1 字，不跨 512 字行
-    input  wire [15:0] wr_data,    // 写入数据输入 (Show-Ahead)
-    output wire        wr_ready,   // 写数据消费应答 (高有效，每拍取走 1 字)
-    output wire        rd_valid,   // 读数据有效标志 (高有效，每拍输出 1 字)
-    output wire [15:0] rd_data,    // 读出数据输出
-    output wire        rw_busy,    // 控制器忙标志
-    output wire        rw_done,    // 单次突发读写完成脉冲
-    output wire        init_done,  // SDRAM 初始化完成标志
+    input  wire        cmd_valid,
+    output wire        cmd_ready,  // 命令队列有空间，不表示空闲
+    input  wire        cmd_wr,
+    input  wire [23:0] cmd_addr,
+    input  wire [ 9:0] cmd_len,    // 1~1023 字，允许跨行、跨 Bank，不得超过芯片末地址
+    input  wire        wr_valid,
+    output wire        wr_ready,   // 只为已受理的写请求接收数据
+    input  wire [15:0] wr_data,
+    input  wire [ 1:0] wr_strb,    // 高有效，位 0 对应低字节
+    output wire        rd_valid,
+    input  wire        rd_ready,
+    output wire [15:0] rd_data,
+    output wire        rd_last,
+    output wire        wr_done,    // 请求末字写恢复完成
+    output wire        rw_busy,    // 有未完成的用户请求，空闲时可保留开行
+    output wire        rw_done,    // 本拍写完成或读末字握手，允许连续多拍
+    output wire        init_done,
 
     // 外部 SDRAM 芯片物理引脚
     output wire        sdram_clk,   // SDRAM 芯片时钟引脚
@@ -41,161 +47,71 @@ module sdram_top #(
     inout  wire [15:0] sdram_data   // SDRAM 双向数据线
 );
 
-    // =========================================================================
-    // 内部信号定义
-    // =========================================================================
-
-    // 1. 初始化模块 (sdram_init) 接口
-    wire [ 3:0] init_cmd;
-    wire [12:0] init_addr;
-    wire [ 1:0] init_ba;
-    wire        init_cke;
-    wire [ 1:0] init_dqm;
-
-    // 2. 自动刷新模块 (sdram_refresh) 接口
-    wire        ref_req;
-    wire        ref_ack;
-    wire        ref_done;
-    wire [ 3:0] ref_cmd;
-    wire [12:0] ref_addr;
-    wire [ 1:0] ref_ba;
-    wire        ref_cke;
-    wire [ 1:0] ref_dqm;
-
-    // 3. 突发读写控制模块 (sdram_rw_ctrl) 接口
-    wire        rw_bus_req;
-    wire        rw_bus_ack;
-    wire [ 3:0] rw_cmd;
-    wire [12:0] rw_addr_out;
-    wire [ 1:0] rw_ba;
-    wire [ 1:0] rw_dqm;
-    wire        rw_cke;
-    wire        data_out_en;
-
-    // 4. 仲裁器 (sdram_arbiter) 输出至 PHY
-    wire [ 3:0] phy_cmd;
-    wire [12:0] phy_addr;
-    wire [ 1:0] phy_ba;
-    wire        phy_cke;
-    wire [ 1:0] phy_dqm;
-    wire        phy_data_out_en;
-
-    // 芯片时钟驱动 (直接直连相位偏移后的时钟)
+    wire [3:0] init_cmd, phy_cmd;
+    wire [12:0] init_addr, phy_addr;
+    wire [1:0] init_ba, init_dqm, phy_ba, phy_dqm, phy_wr_strb;
+    wire init_cke, phy_cke, phy_data_out_en;
+    wire ref_req, ref_ack;
+    wire [23:0] req_addr;
+    wire want_read, want_write, rd_inflight, issue_read, issue_write;
+    wire [15:0] phy_wr_data, phy_rd_data;
     assign sdram_clk = out_clk;
 
-    // =========================================================================
-    // 模块例化与互联
-    // =========================================================================
+    // 给最迟一条列命令的读流水线排空、写恢复和关行留足提前量。
+    localparam integer REF_MARGIN = TRC_CLK + TRAS_CLK + TRP_CLK + TWR_CLK + TCL_CLK + 4;
+    // synthesis translate_off
+    initial begin
+        if (WAIT_200US_MAX < 1 || WAIT_200US_MAX > 65535 || TCL_CLK < 2 || TCL_CLK > 3 ||
+            TRCD_CLK < 1 || TRP_CLK < 1 ||
+            TRC_CLK < 1 || TWR_CLK < 2 || TRAS_CLK < 1 || TRCD_CLK > 15 ||
+            TRP_CLK > 15 || TRC_CLK > 15 || TRAS_CLK > 15 || TWR_CLK > 15)
+            $fatal(1, "Unsupported SDRAM timing parameters");
+    end
+    // synthesis translate_on
 
-    // 1. SDRAM 初始化模块 (上电200us稳定, 预充电, 8次自动刷新, 模式寄存器配置)
     sdram_init #(
-        .CLK_FREQ_MHZ   (CLK_FREQ_MHZ),
-        .WAIT_200US_MAX (WAIT_200US_MAX),
-        .TRP_CLK        (TRP_CLK),
-        .TRC_CLK        (TRC_CLK),
-        .TRSC_CLK       (6),
-        .BURST_TYPE     (0),
-        .CAS_LATENCY    (TCL_CLK),
-        .BURST_LEN      (7)          // 全页突发
+        .CLK_FREQ_MHZ(CLK_FREQ_MHZ), .WAIT_200US_MAX(WAIT_200US_MAX),
+        .TRP_CLK(TRP_CLK), .TRC_CLK(TRC_CLK), .TRSC_CLK(6), .CAS_LATENCY(TCL_CLK)
     ) u_sdram_init (
-        .clk            (ref_clk),
-        .rst_n          (rst_n),
-        .init_cmd       (init_cmd),
-        .init_addr      (init_addr),
-        .init_ba        (init_ba),
-        .init_cke       (init_cke),
-        .init_dqm       (init_dqm),
-        .init_done      (init_done)
+        .clk(ref_clk), .rst_n(rst_n), .init_done(init_done),
+        .init_cmd(init_cmd), .init_addr(init_addr), .init_ba(init_ba),
+        .init_cke(init_cke), .init_dqm(init_dqm)
     );
 
-    // 2. SDRAM 自动刷新模块 (按 7.812us 定时发出刷新申请与 tRFC 计数)
     sdram_refresh #(
-        .CLK_FREQ_MHZ   (CLK_FREQ_MHZ),
-        .TRC_CLK        (TRC_CLK)
+        .CLK_FREQ_MHZ(CLK_FREQ_MHZ), .REF_MARGIN_CLK(REF_MARGIN)
     ) u_sdram_refresh (
-        .clk            (ref_clk),
-        .rst_n          (rst_n),
-        .init_done      (init_done),
-        .ref_req        (ref_req),
-        .ref_ack        (ref_ack),
-        .ref_cmd        (ref_cmd),
-        .ref_addr       (ref_addr),
-        .ref_ba         (ref_ba),
-        .ref_cke        (ref_cke),
-        .ref_dqm        (ref_dqm),
-        .ref_done       (ref_done)
+        .clk(ref_clk), .rst_n(rst_n), .init_done(init_done),
+        .ref_req(ref_req), .ref_ack(ref_ack)
     );
 
-    // 3. SDRAM 突发读写控制器 (单命令通道 valid/ready 握手与物理时序)
-    sdram_rw_ctrl #(
-        .CLK_FREQ_MHZ   (CLK_FREQ_MHZ),
-        .TRCD_CLK       (TRCD_CLK),
-        .TCL_CLK        (TCL_CLK),
-        .TRP_CLK        (TRP_CLK),
-        .TWR_CLK        (TWR_CLK)
-    ) u_sdram_rw_ctrl (
-        .clk            (ref_clk),
-        .rst_n          (rst_n),
-        .init_done      (init_done),
-        .cmd_valid      (cmd_valid),
-        .cmd_ready      (cmd_ready),
-        .cmd_wr         (cmd_wr),
-        .cmd_addr       (cmd_addr),
-        .cmd_len        (cmd_len),
-        .wr_ready       (wr_ready),
-        .rd_valid       (rd_valid),
-        .rw_busy        (rw_busy),
-        .rw_done        (rw_done),
-        .rw_bus_req     (rw_bus_req),
-        .rw_bus_ack     (rw_bus_ack),
-        .rw_cmd         (rw_cmd),
-        .rw_addr_out    (rw_addr_out),
-        .rw_ba          (rw_ba),
-        .rw_dqm         (rw_dqm),
-        .rw_cke         (rw_cke),
-        .data_out_en    (data_out_en)
+    sdram_rw_ctrl #(.TCL_CLK(TCL_CLK), .TWR_CLK(TWR_CLK)) u_sdram_rw_ctrl (
+        .clk(ref_clk), .rst_n(rst_n), .init_done(init_done),
+        .cmd_valid(cmd_valid), .cmd_ready(cmd_ready), .cmd_wr(cmd_wr),
+        .cmd_addr(cmd_addr), .cmd_len(cmd_len),
+        .wr_valid(wr_valid), .wr_ready(wr_ready), .wr_data(wr_data), .wr_strb(wr_strb),
+        .rd_valid(rd_valid), .rd_ready(rd_ready), .rd_data(rd_data), .rd_last(rd_last),
+        .wr_done(wr_done), .rw_busy(rw_busy), .rw_done(rw_done),
+        .req_addr(req_addr), .want_read(want_read), .want_write(want_write),
+        .rd_inflight(rd_inflight), .issue_read(issue_read), .issue_write(issue_write),
+        .phy_wr_data(phy_wr_data), .phy_wr_strb(phy_wr_strb), .phy_rd_data(phy_rd_data)
     );
 
-    // 4. SDRAM 总线仲裁器 (初始化 > 刷新 > 读写 优先级仲裁)
-    sdram_arbiter u_sdram_arbiter (
-        .clk            (ref_clk),
-        .rst_n          (rst_n),
-        // 初始化通道
-        .init_done      (init_done),
-        .init_cmd       (init_cmd),
-        .init_addr      (init_addr),
-        .init_ba        (init_ba),
-        .init_cke       (init_cke),
-        .init_dqm       (init_dqm),
-        // 自动刷新通道
-        .ref_req        (ref_req),
-        .ref_ack        (ref_ack),
-        .ref_done       (ref_done),
-        .ref_cmd        (ref_cmd),
-        .ref_addr       (ref_addr),
-        .ref_ba         (ref_ba),
-        .ref_cke        (ref_cke),
-        .ref_dqm        (ref_dqm),
-        // 突发读写通道
-        .rw_bus_req     (rw_bus_req),
-        .rw_bus_ack     (rw_bus_ack),
-        .rw_done        (rw_done),
-        .rw_cmd         (rw_cmd),
-        .rw_addr        (rw_addr_out),
-        .rw_ba          (rw_ba),
-        .rw_cke         (rw_cke),
-        .rw_dqm         (rw_dqm),
-        .rw_data_out_en (data_out_en),
-        // 仲裁输出至 PHY 物理层
-        .phy_cmd        (phy_cmd),
-        .phy_addr       (phy_addr),
-        .phy_ba         (phy_ba),
-        .phy_cke        (phy_cke),
-        .phy_dqm        (phy_dqm),
-        .phy_data_out_en(phy_data_out_en)
+    sdram_arbiter #(
+        .TRCD_CLK(TRCD_CLK), .TRP_CLK(TRP_CLK), .TRC_CLK(TRC_CLK),
+        .TRAS_CLK(TRAS_CLK), .TWR_CLK(TWR_CLK)
+    ) u_sdram_arbiter (
+        .clk(ref_clk), .rst_n(rst_n), .init_done(init_done),
+        .init_cmd(init_cmd), .init_addr(init_addr), .init_ba(init_ba),
+        .init_cke(init_cke), .init_dqm(init_dqm),
+        .ref_req(ref_req), .ref_ack(ref_ack),
+        .req_addr(req_addr), .want_read(want_read), .want_write(want_write),
+        .wr_strb(phy_wr_strb), .rd_inflight(rd_inflight),
+        .issue_read(issue_read), .issue_write(issue_write),
+        .phy_cmd(phy_cmd), .phy_addr(phy_addr), .phy_ba(phy_ba),
+        .phy_cke(phy_cke), .phy_dqm(phy_dqm), .phy_data_out_en(phy_data_out_en)
     );
 
-    // 5. SDRAM 物理层接口 (三态双向总线与引脚直连)
     sdram_phy u_sdram_phy (
         .clk            (ref_clk),
         .rst_n          (rst_n),
@@ -205,8 +121,8 @@ module sdram_top #(
         .phy_cke        (phy_cke),
         .phy_dqm        (phy_dqm),
         .phy_data_out_en(phy_data_out_en),
-        .wr_data        (wr_data),
-        .rd_data        (rd_data),
+        .wr_data        (phy_wr_data),
+        .rd_data        (phy_rd_data),
         // 外部芯片引脚
         .sdram_cke      (sdram_cke),
         .sdram_cs_n     (sdram_cs_n),

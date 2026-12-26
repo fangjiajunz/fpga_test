@@ -144,7 +144,9 @@ module aaa #(
     wire        init_done;
     reg  [23:0] wr_addr;
     wire        cmd_valid;
-    wire        cmd_ready;
+    wire        queue_ready, rw_busy;
+    wire        cmd_ready = queue_ready && !rw_busy;
+    wire        wr_fifo_empty;
     wire        cmd_wr;
     wire [23:0] cmd_addr;
     wire [ 9:0] cmd_len;
@@ -161,13 +163,18 @@ module aaa #(
         .out_clk    (clk_100m_shift),
         .rst_n      (rst_n_100m),
         .init_done  (init_done),
-        .rw_busy    (),
+        .rw_busy    (rw_busy),
         .rw_done    (),
         .cmd_valid  (cmd_valid),
-        .cmd_ready  (cmd_ready),
+        .cmd_ready  (queue_ready),
         .cmd_wr     (cmd_wr),
         .cmd_addr   (cmd_addr),
         .cmd_len    (cmd_len),
+        .wr_valid   (!wr_fifo_empty),
+        .wr_strb    (2'b11),
+        .wr_done    (),
+        .rd_ready   (1'b1),
+        .rd_last    (),
         .wr_data    (wr_data),
         .wr_ready   (wr_ready),
         .rd_valid   (rd_valid),
@@ -189,7 +196,6 @@ module aaa #(
     // ================================================================
     wire       init_done_50m;
     wire       wr_fifo_almost_full;
-    wire       wr_fifo_empty;
     wire [8:0] wr_fifo_rdusedw;
     wire       user_wr_full = !init_done_50m || wr_fifo_almost_full;
 
@@ -234,7 +240,7 @@ module aaa #(
         .wr_burst_ready (),
         .rd_clk         (clk_100m),
         .rd_rst_n       (),
-        .rd_en          (wr_ready),
+        .rd_en          (wr_ready && !wr_fifo_empty),
         .rd_data        (wr_data),
         .rd_empty       (wr_fifo_empty),
         .rd_almost_empty(),

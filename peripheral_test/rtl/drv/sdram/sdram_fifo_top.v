@@ -94,7 +94,9 @@ module sdram_fifo_top #(
         .ref_clk(ref_clk), .out_clk(out_clk), .rst_n(rst_n),
         .init_done(init_done), .rw_busy(), .rw_done(rw_done),
         .cmd_valid(cmd_valid), .cmd_ready(cmd_ready), .cmd_wr(cmd_wr), .cmd_addr(cmd_addr), .cmd_len(10'd4),
-        .wr_data(wr_data), .wr_ready(sdram_wr_ready), .rd_valid(rd_valid), .rd_data(rd_data),
+        // u_ctrl 接受命令前已备齐整块数据、预留整块读空间。
+        .wr_valid(1'b1), .wr_data(wr_data), .wr_strb(2'b11), .wr_ready(sdram_wr_ready),
+        .rd_ready(1'b1), .rd_valid(rd_valid), .rd_data(rd_data), .rd_last(), .wr_done(),
         .sdram_clk(sdram_clk), .sdram_cke(sdram_cke), .sdram_cs_n(sdram_cs_n),
         .sdram_ras_n(sdram_ras_n), .sdram_cas_n(sdram_cas_n), .sdram_we_n(sdram_we_n),
         .sdram_ba(sdram_ba), .sdram_addr(sdram_addr), .sdram_dqm(sdram_dqm), .sdram_data(sdram_data)

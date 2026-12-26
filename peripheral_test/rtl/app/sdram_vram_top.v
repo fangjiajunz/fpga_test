@@ -11,11 +11,11 @@
 module sdram_vram_top #(
     parameter integer CLK_FREQ_MHZ = 100,  // SDRAM 控制器参考时钟频率 (MHz)
     parameter integer WAIT_200US_MAX = CLK_FREQ_MHZ * 200,  // 上电等待计数 (仿真可改小)
-    parameter [23:0] BASE_ADDR = 24'h000000,  // 显存起始字地址 (须按 RD_BURST_LEN 对齐)
+    parameter [23:0] BASE_ADDR = 24'h000000,  // 显存起始字地址 (4 字对齐)
     parameter integer H_DISP = 800,  // 水平分辨率
     parameter integer V_DISP = 480,  // 垂直分辨率
     parameter integer TOTAL_PIXELS = H_DISP * V_DISP,  // 单帧总像素数 (须为 4 的正整数倍且能用 20 位表示)
-    parameter [9:0] RD_BURST_LEN = 10'd256  // 单次读突发长度 (4 ~ 256，不跨 512 字行边界)
+    parameter [9:0] RD_BURST_LEN = 10'd256  // 单次读突发长度 (1 ~ 256，底层处理跨行)
 ) (
     // =========================================================================
     // SDRAM 控制器时钟与复位 (来自 top.v / pll_100m)
@@ -65,11 +65,8 @@ module sdram_vram_top #(
         if (BASE_ADDR[1:0] != 0 || TOTAL_PIXELS <= 0 || TOTAL_PIXELS % 4 != 0 ||
             TOTAL_PIXELS > 16777216 - BASE_ADDR)
             $fatal(1, "Invalid SDRAM frame: base=%h pixels=%d", BASE_ADDR, TOTAL_PIXELS);
-        if (TOTAL_PIXELS > 1048575 || RD_BURST_LEN < 4 || RD_BURST_LEN > 256)
+        if (TOTAL_PIXELS > 1048575 || RD_BURST_LEN < 1 || RD_BURST_LEN > 256)
             $fatal(1, "Invalid VRAM read size: pixels=%d burst=%d", TOTAL_PIXELS, RD_BURST_LEN);
-        else if (BASE_ADDR % RD_BURST_LEN != 0 ||
-                 (TOTAL_PIXELS % RD_BURST_LEN != 0 && TOTAL_PIXELS % RD_BURST_LEN < 4))
-            $fatal(1, "Unaligned VRAM read base or short tail burst");
     end
     // synthesis translate_on
 
@@ -110,7 +107,7 @@ module sdram_vram_top #(
         .wr_burst_ready (),
         .rd_clk         (ref_clk),
         .rd_rst_n       (),
-        .rd_en          (sdram_wr_ready),
+        .rd_en          (sdram_wr_ready && !wr_fifo_empty),
         .rd_data        (wr_data),
         .rd_empty       (wr_fifo_empty),
         .rd_almost_empty(),
@@ -205,7 +202,9 @@ module sdram_vram_top #(
     reg  [23:0] wr_addr;
     reg  [23:0] rd_addr;
     reg  [19:0] rd_pix_rem;
-    wire        cmd_ready;
+    wire        queue_ready, rw_busy;
+    // 本适配器一次只预留一条命令的数据和空间，等上次请求完全交付。
+    wire        cmd_ready = queue_ready && !rw_busy;
 
     wire [19:0] rd_burst_ext = {10'd0, RD_BURST_LEN};
     wire [ 9:0] next_rd_len  = (rd_pix_rem < rd_burst_ext) ? rd_pix_rem[9:0] : RD_BURST_LEN;
@@ -264,13 +263,18 @@ module sdram_vram_top #(
         .out_clk    (out_clk),
         .rst_n      (rst_n),
         .init_done  (init_done),
-        .rw_busy    (),
+        .rw_busy    (rw_busy),
         .rw_done    (),
         .cmd_valid  (cmd_valid),
-        .cmd_ready  (cmd_ready),
+        .cmd_ready  (queue_ready),
         .cmd_wr     (cmd_wr),
         .cmd_addr   (cmd_addr),
         .cmd_len    (cmd_len),
+        .wr_valid   (!wr_fifo_empty),
+        .wr_strb    (2'b11),
+        .wr_done    (),
+        .rd_ready   (1'b1),
+        .rd_last    (),
         .wr_data    (wr_data),
         .wr_ready   (sdram_wr_ready),
         .rd_valid   (rd_valid),
